@@ -1,4 +1,4 @@
-# ZoneHub - Build an AI (bản thử nghiệm 0.10)
+# ZoneHub - Build an AI (bản thử nghiệm 0.11)
 
 Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
 
@@ -26,6 +26,7 @@ Bấm nút tròn trên đỉnh màn hình hoặc phím Ctrl phải để ẩn/hi
 - Mở cửa ban công hoặc cửa garage khi máy sắp làm phòng quá nóng.
 - Ký hợp đồng có lời và nhận tiền khi xong.
 - Vào xưởng Santa mua máy, nâng máy, trả lời thư, rung chuông, rồi về nhà.
+- Làm nhiệm vụ Frost Pass hằng ngày (mới): mở thùng, mua và bán lại linh kiện rẻ, pha cà phê, treo đèn. Có tốn một ít tiền. Tắt ở nút **Tự làm nhiệm vụ**.
 
 Thùng quà hằng ngày, Frost Pass và chống AFK chạy cả khi FARM tắt.
 
@@ -39,6 +40,8 @@ Thùng quà hằng ngày, Frost Pass và chống AFK chạy cả khi FARM tắt.
 | Tự đặt bộ chia mạng (mới) | Farm | Đi kèm Tự cắm dây. Router sắp hết cổng thì mua bộ chia mạng 60 đô nếu bật Tự mua dây |
 | Tự chuyển nhà (mới) | Shop | Đủ tiền là chuyển. Mọi dây bị rút rồi hub cắm lại |
 | Tự xếp máy thẳng hàng (mới) | Farm | Chỉ chọn chỗ dây tới được. Máy bị bê sẽ tắt khoảng một phút rồi được cắm lại.; dây không tới thì trả máy về chỗ cũ |
+| Tự thay máy cũ (mới) | Home | Đi kèm Tự ráp máy mới. Khi nhà hết chỗ điện hoặc nhiệt thì bán cả máy yếu, kể cả linh kiện bên trong, để lấy chỗ cho máy chủ N4. Không bán máy có đồ đã khóa hoặc đồ giới hạn |
+| Tự mua ở Frost Shop (mới) | Event | Tiêu Frostbytes, không dùng Robux |
 | Mua đồ của Santa | Event | Dùng tiền của công ty |
 | Tự nâng máy (thử nghiệm) | Shop | Tốn tiền: mua từng món card, RAM, nguồn, quạt rồi lắp vào máy đang có |
 | Tự gọi thợ điện | Shop | Tốn tiền |
