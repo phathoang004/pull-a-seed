@@ -1,4 +1,4 @@
-# ZoneHub - Build an AI (bản thử nghiệm 0.11)
+# ZoneHub - Build an AI (bản thử nghiệm 0.12)
 
 Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
 
@@ -28,9 +28,20 @@ Bấm nút tròn trên đỉnh màn hình hoặc phím Ctrl phải để ẩn/hi
 - Vào xưởng Santa mua máy, nâng máy, trả lời thư, rung chuông, rồi về nhà.
 - Làm nhiệm vụ Frost Pass hằng ngày (mới): mở thùng, mua và bán lại linh kiện rẻ, pha cà phê, treo đèn. Có tốn một ít tiền. Tắt ở nút **Tự làm nhiệm vụ**.
 
+## Tự tối ưu tất cả (mới, bật sẵn)
+
+Đi kèm **BẬT FARM**, không cần gạt từng nút. Hub tự mua món còn thiếu, ráp máy, nâng máy, gọi thợ điện, mua ở Frost Shop và chuyển nhà.
+
+> **Chú ý:** hub cũng tự **bán** máy yếu và linh kiện dư để lấy chỗ cho máy mạnh hơn. Đồ giới hạn và đồ đã khóa luôn được giữ.
+> Không muốn vậy thì tắt nút **Tự tối ưu tất cả** ở tab Home, hub chỉ chạy những nút bạn tự bật.
+
+Nhà 200 triệu (Hall 9) không tự mua, phải bật **Tự chuyển nhà** ở tab Shop.
+
 Thùng quà hằng ngày, Frost Pass và chống AFK chạy cả khi FARM tắt.
 
-## Tắt sẵn, tự bật nếu cần
+## Từng nút riêng
+
+Các nút này tắt sẵn. Khi FARM và Tự tối ưu tất cả đang bật thì hub tự làm phần lớn việc ở đây, trừ mua đồ của Santa, tự xếp máy và tự mở thùng.
 
 | Chức năng | Ở tab | Lưu ý |
 |---|---|---|

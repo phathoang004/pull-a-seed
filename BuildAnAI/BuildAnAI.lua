@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.11"
+local VERSION = "0.12"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -52,8 +52,9 @@ for k, v in pairs(genv.BAIH_CONFIG or {}) do
 end
 
 -- Cong tac. farm la cong tac tong; rewards va antiAfk chay ca khi farm tat.
-local ON = {
+local Pick = {
     farm = false,
+    smart = true,           -- FARM tu lo het: bat kem moi viec trong AUTO, khong can gat tung nut (nguoi dung yeu cau 29/12)
     train = true, glitch = true, power = true, breaker = true, dealTake = true, dealSign = true,
     dealSkip = false,       -- bo thu khong du diem: game doi thu moi sau 5 phut
     openBox = false,        -- mo thung la do bay ra san: nguoi dung tu bat
@@ -77,6 +78,16 @@ local ON = {
     frost = false,          -- tieu Frostbytes: moi nguoi muon mua mot kieu, tu bat
     antiAfk = true,
 }
+-- Doc ON.x: nut rieng dang bat, hoac FARM + "Tu toi uu tat ca" dang bat va x nam trong AUTO. Ghi ON.x: chi doi nut rieng.
+local AUTO = { build = true, upgrade = true, swapOld = true, sell = true, flat = true, job = true, move = true, frost = true }
+local ON = setmetatable({}, {
+    __index = function(_, k)
+        return Pick[k] or AUTO[k] and Pick.farm and Pick.smart or false
+    end,
+    __newindex = function(_, k, v)
+        Pick[k] = v
+    end,
+})
 
 ---------------------------------------------------------------------
 -- 2. DICH VU, LOG
@@ -1807,6 +1818,10 @@ function Do.upgrade()
         S.upSaving = false
         return
     end
+    if not p.item and ON.swapOld and #Do.racks() > 0 then      -- da co tu: may thuong sap bi thay, dung do tien vao no nua
+        S.upSaving = false
+        return
+    end
     if p.item then
         log("lap " .. p.name .. (p.old and " thay mon yeu hon" or " vao khe trong") .. string.format(": du kien +%.0f TF", p.gain) .. (p.helps and " khi co " .. p.helps or ""))
         Do.install(p)
@@ -2033,10 +2048,43 @@ function Do.dropNear(net, at, reach)
     return best
 end
 -- Tu da bat vit, con ray trong, con dien: tra ve tu va so W con lai.
-function Do.rackSpot(net, extra)       -- extra = so W se duoc tra lai cau dao tong khi bo may cu
-    local best, most
+function Do.upFree(net)        -- router con cong trong cho mot tu nua
+    for _, h in ipairs(net.list) do
+        for _, p in ipairs(h:GetAttribute("HostKind") == "Router" and Do.ports(h) or {}) do
+            if p.type == "Net" and p.role == "Source" and not p.plug then
+                return true
+            end
+        end
+    end
+    return false
+end
+-- Tu co dien ma khong co mang vi router kin cong (do 29/12 23:43: ba tu B1-B3 chay 0 W, may N4 trong do bao No power).
+-- Tra ve danh sach tu va tong TF cua may da rap xong dang nam cho trong do.
+function Do.darkRacks(net)
+    local list, idle = {}, 0
+    if Do.upFree(net) then
+        return list, idle
+    end
+    local dark = {}
     for _, r in ipairs(Do.racks()) do
-        if r.bolted and r.free then
+        if r.bolted and Do.hostCircuit(net, r.model) and not Do.netLive(net, r.model) then
+            dark[r.uid] = true
+            table.insert(list, r)
+        end
+    end
+    for _, c in ipairs(#list > 0 and Do.cases() or {}) do
+        if c.model:GetAttribute("Rail") and dark[c.model:GetAttribute("On")] and not c.on and Do.boots(c.machine) then
+            idle = idle + Machine.Compute(c.machine)
+        end
+    end
+    return list, idle
+end
+-- extra = so W se duoc tra lai cau dao tong khi bo may cu; any = tinh ca tu chua noi duoc mang.
+function Do.rackSpot(net, extra, any)
+    local best, most
+    local free = any or Do.upFree(net)
+    for _, r in ipairs(Do.racks()) do
+        if r.bolted and r.free and (free or Do.netLive(net, r.model)) then
             local id = Do.hostCircuit(net, r.model)
             local drop = not id and Do.dropNear(net, r.model:GetPivot().Position, 7)
             id = id or drop and drop.circuit
@@ -2049,9 +2097,9 @@ function Do.rackSpot(net, extra)       -- extra = so W se duoc tra lai cau dao t
     return best, most
 end
 -- Dan N4 ke tiep: dung card tu dang co truoc, thieu thi mua Datacenter.
-function Do.nodePlan(stock, price, byKind, budget, heat, extra)
+function Do.nodePlan(stock, price, byKind, budget, heat, extra, any)
     local net = Do.net()
-    local rack, room = Do.rackSpot(net, extra)
+    local rack, room = Do.rackSpot(net, extra, any)
     if not rack then
         return nil
     end
@@ -2163,8 +2211,12 @@ function Do.rack()
             S.leads = {}
         end
     end
+    local free, live = Do.upFree(net), false
     for _, k in ipairs(racks) do
-        open = open or k.bolted and k.free and k or nil
+        local good = k.bolted and k.free and (free or Do.netLive(net, k.model))      -- tu co mang truoc, tu cho mang sau
+        if k.bolted and k.free and (not open or good and not live) then
+            open, live = k, good
+        end
         if not k.bolted and k.count == 0 then
             local bay, why = Do.bay(net, k.model)
             if not bay then
@@ -2284,14 +2336,28 @@ function Do.retire()
     end
     rest("retire", 20)
     S.retireAt, S.retireText = nil, nil
-    if S.wireWhy or S.needPower or os.clock() - (S.cordAt or -1e9) < 20 or #(U.save().Economy.Orders or {}) > 0 or (U.attr("Glitch") or "") ~= "" then
+    local net = Do.net()
+    local dark, idle = Do.darkRacks(net)
+    -- Tu khong co mang thi Do.wire luon bao thieu day: do chinh la ly do phai bo may cu, khong phai ly do de cho.
+    if #dark == 0 and (S.wireWhy or S.needPower) or os.clock() - (S.cordAt or -1e9) < 20 or #(U.save().Economy.Orders or {}) > 0 or (U.attr("Glitch") or "") ~= "" then
         return
     end
-    local net = Do.net()
+    local port = #dark > 0 and (idle > 0 or not Do.rackSpot(net))
+    if S.darkLast and #dark < S.darkLast then
+        S.portTries = 0
+    end
+    S.darkLast = #dark
+    if port and os.clock() - (S.portAt or -1e9) < 150 then
+        S.retireText = "đang nối mạng cho tủ mới"
+        return
+    elseif port and (S.portTries or 0) >= 3 then     -- da bo ba may ma tu van khong co mang: loi o cho khac, dung ban nua
+        S.retireText = "đã nhường 3 cổng mạng mà tủ vẫn chưa có mạng, ngừng bán máy"
+        return
+    end
     local load, shed = Do.heat()
     local heat = shed * 0.95 - load
     local rack, room = Do.rackSpot(net)
-    if rack and math.min(room, heat) >= 2300 then
+    if not port and rack and math.min(room, heat) >= 2300 then
         return          -- con cho cho mot N4 day du: Do.build tu rap them, chua can bo may nao
     end
     local olds = {}
@@ -2305,17 +2371,38 @@ function Do.retire()
             end
         end
         if fine then
-            c.tf, c.watts = Machine.Compute(c.machine), math.max(Machine.Draw(c.machine), 1)
-            table.insert(olds, c)
+            c.tf, c.watts, c.port = Machine.Compute(c.machine), math.max(Machine.Draw(c.machine), 1), 0
+            for _, p in ipairs(port and Do.ports(Do.caseHost(net, c)) or {}) do
+                local plug = p.type == "Net" and p.plug and net.plugs[p.plug]
+                local far = plug and Do.hostOf(net, Do.other(plug))
+                c.port = far and (far:GetAttribute("HostKind") == "Router" and 2 or 1) or c.port
+            end
+            if not port or c.port > 0 then
+                table.insert(olds, c)
+            end
         end
     end
-    table.sort(olds, function(a, b) return a.tf / a.watts < b.tf / b.watts end)
+    -- Thieu cong mang: may cam thang vao router truoc (rut la co cong ngay), roi may yeu nhat. Thieu dien, nhiet: may ton dien nhat tren moi TF.
+    table.sort(olds, function(a, b)
+        if a.port ~= b.port then
+            return a.port > b.port
+        elseif port then
+            return a.tf < b.tf
+        end
+        return a.tf / a.watts < b.tf / b.watts
+    end)
     local stock, price, byKind = Do.market()
     local freed, lost, plan, count = 0, 0, nil, 0
     for _, c in ipairs(olds) do
         if not plan then
             freed, lost, count = freed + c.watts, lost + c.tf, count + 1
-            local p = Do.nodePlan(stock, price, byKind, U.cash() * Cfg.buildPct / 100, heat + freed, freed)
+            if port and idle >= lost * 1.3 then      -- may moi da nam san trong tu, chi cho mang
+                plan = { compute = idle }
+                break
+            elseif port and count > 1 then      -- moi lan chi can mot cong mang
+                break
+            end
+            local p = Do.nodePlan(stock, price, byKind, U.cash() * Cfg.buildPct / 100, heat + freed, freed, port)
             plan = p and (p.uid or p.count >= 4) and p or nil
         end
     end
@@ -2364,6 +2451,9 @@ function Do.retire()
     end
     if ok then
         S.retired, S.retireFails = (S.retired or 0) + 1, 0
+        if port then
+            S.portAt, S.portTries, S.rest.freenet = os.clock(), (S.portTries or 0) + 1, nil
+        end
         for _ = 1, cords do         -- rut not dau o cam de tra o dien, cong mang va dung lai soi day
             Do.reclaim()
         end
@@ -2405,6 +2495,9 @@ function Do.buildPlan()
             S.saving = true
             return nil, "đang để dành tiền, máy chủ kế tiếp cần $" .. U.money(want.cost * 100 / Cfg.buildPct)
         end
+    end
+    if ON.swapOld and Mod.Rack and #Do.racks() > 0 then       -- co tu roi thi khong mua them may thuong: chiem cong mang va dien cua may chu
+        return nil, S.retireText or S.rackWhy or S.coolWhy or "các tủ đã đầy hoặc phòng đã nóng tới mức"
     end
     -- Cong router cuoi cung de danh noi bo chia mang.
     S.wantNet = #nets <= 1
@@ -3675,6 +3768,21 @@ function Do.autoJob()
     end
 end
 
+-- XEP HANG MAY: may nao manh, may nao yeu, may nao du do ma nam im.
+function Do.rank()
+    local list, total, off, lost = {}, 0, 0, 0
+    for _, c in ipairs(Do.cases()) do
+        local tf = Machine.Compute(c.machine)
+        if tf > 0 and c.on then
+            total = total + tf
+            table.insert(list, { name = tostring(Machine.Part(c.model:GetAttribute("PartId")).Name), tf = tf, eff = tf * 1000 / math.max(Machine.Draw(c.machine), 1) })
+        elseif tf > 0 and Do.boots(c.machine) then
+            off, lost = off + 1, lost + tf
+        end
+    end
+    table.sort(list, function(a, b) return a.tf > b.tf end)
+    return list, total, off, lost
+end
 function Do.nextHome()
     local tier = Mod.Moving.Next(U.tier())
     return tier, tier and Mod.Moving.Price(tier)
@@ -3687,6 +3795,8 @@ function Do.move()
     rest("move", 30)
     local tier, price = Do.nextHome()
     if not tier or not price or U.cash() < price then
+        return
+    elseif not Pick.move and (tier == "BigWarehouse" or U.cash() < price * 1.2) then      -- nha 200 trieu: cach cap dien chua do, nguoi dung tu bat
         return
     end
     local can, code, text = Mod.Moving.CanBuy(tier, { Loaded = true, HasTemplate = true, Tier = U.tier(), Cash = U.cash(),
@@ -4633,6 +4743,7 @@ section("Tong quan", function()
     label(g, "deal")
     g:AddDivider("Chế độ")
     toggle(g, "BAIFarm", "BẬT FARM", "farm", "Huấn luyện, sửa sự cố, bật máy, làm hợp đồng, xưởng Santa.")
+    toggle(g, "BAISmart", "Tự tối ưu tất cả", "smart", "Đi kèm BẬT FARM. Hub tự lo hết, không cần gạt từng nút: mua món còn thiếu, ráp máy, nâng máy, BÁN máy yếu và linh kiện dư, gọi thợ điện, mua ở Frost Shop, chuyển nhà (trừ nhà 200 triệu). Đồ giới hạn và đồ đã khóa luôn được giữ. Tắt nút này thì chỉ chạy những nút bạn tự bật.")
     toggle(g, "BAIBuild", "Tự ráp máy mới", "build", "Chạy cả khi FARM tắt. Hub tự mua dây và linh kiện, ráp, cắm dây và bật máy. Ở nhà kho còn dựng tủ rack và ráp máy chủ Corbel N4 cho card loại tủ, phòng nóng tới mức thì mua điều hoà. Tốn tiền thật của công ty.")
     label(g, "build")
     toggle(g, "BAISwapOld", "Tự thay máy cũ", "swapOld", "CẨN THẬN: bán là mất máy. Cần bật Tự ráp máy mới, chỉ dùng ở nhà kho có tủ rack. Khi điện hoặc nhiệt đã đầy, hub bán máy yếu nhất nguyên con rồi ráp máy chủ mạnh hơn vào chỗ đó. Máy có đồ giới hạn hoặc đã khóa thì giữ lại.")
@@ -4643,6 +4754,8 @@ section("Tong quan", function()
     label(n, "money")
     label(n, "count")
     label(n, "advice")
+    local k = tabs.home:AddRightGroupbox("Máy nào mạnh, máy nào yếu", "cpu")
+    label(k, "rank")
     local w = tabs.home:AddRightGroupbox("Xưởng Santa", "snowflake")
     label(w, "work")
     local i = tabs.home:AddRightGroupbox("ZoneHub Info", "info")
@@ -4856,6 +4969,17 @@ every("menu", 0.5, function()
             S.upText = paint(why and "bad" or "dim", why and "Chưa nâng được: " .. why or "Card đang dùng đã tốt nhất ở nhà này")
         end
     end
+    if ready("rankText") then
+        rest("rankText", 5)
+        local list, _, off, lost = Do.rank()
+        local top, low = list[1], list[#list]
+        S.rankText = top and string.format("%d máy đang chạy\nMạnh nhất: %s %s\nYếu nhất: %s %s", #list, bold(top.name), paint("good", string.format("%.0f TF, %.0f TF mỗi kW", top.tf, top.eff)),
+            bold(low.name), paint("bad", string.format("%.0f TF, %.0f TF mỗi kW", low.tf, low.eff))) or paint("bad", "Không máy nào đang chạy")
+        if off > 0 then
+            S.rankText = S.rankText .. "\n" .. paint("bad", string.format("%d máy đủ đồ mà đang tắt, phí %.0f TF", off, lost))
+        end
+    end
+    text.rank = S.rankText
     text.wire = S.wireWhy and paint("bad", S.wireWhy) or paint("dim", "Dây: chưa thấy máy nào hở dây  •  đã cắm " .. (S.wired or 0) .. " sợi")
     text.build = not ON.build and paint("dim", "Tắt") or S.buildStop and paint("bad", "Đã ngừng: " .. S.buildStop)
         or S.build and paint("info", "Đang ráp: " .. tostring(S.build.plan.name) .. string.format(" (+%.0f TF)", S.build.plan.compute)) or paint("dim", S.buildWhy and "Chưa ráp: " .. S.buildWhy or "Đang tính") .. (S.built and "  •  đã ráp " .. S.built or "")
