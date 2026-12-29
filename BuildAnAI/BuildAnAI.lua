@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.2"
+local VERSION = "0.2.1"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -636,7 +636,8 @@ function Do.power()
             local key = "pw" .. uid
             if now - seen[uid] >= 20 and ready(key) then
                 S.tries[key] = (S.tries[key] or 0) + 1
-                rest(key, math.min(1800, 60 * 2 ^ S.tries[key]))
+                -- Ca nha dang tat (vua chuyen nha) thi thu lai moi phut, de cam day xong la may len ngay.
+                rest(key, U.num("SiteCompute") <= 0 and 60 or math.min(1800, 60 * 2 ^ S.tries[key]))
                 if m:GetAttribute("Running") ~= true then
                     local ok, code, text = Do.near(m, "PartIntent", "Power", uid)
                     if ok then
@@ -813,10 +814,15 @@ function Do.plan()
                     end
                     local gain = (Machine.Compute(new)) - (Machine.Compute(c.machine))
                     local watts = (Machine.Draw(new)) - (Machine.Draw(c.machine))
+                    local sum = Machine.Summary(new)
+                    if gain <= 0 and sum.Compute > Machine.Summary(c.machine).Compute then
+                        -- Card manh hon ma suc may khong tang: thieu RAM hoac thieu gio, may chi con 50% suc (Machine:1148).
+                        why = sum.RamNeedGB > sum.RamGB and string.format("%s cần máy có %d GB RAM, đang có %d GB", Machine.Part(id).Name, sum.RamNeedGB, sum.RamGB)
+                            or string.format("%s cần thêm quạt cho máy", Machine.Part(id).Name)
+                    end
                     if gain <= 0 or top and gain <= top.gain then
                         return
                     end
-                    local sum = Machine.Summary(new)
                     if sum.Draw > sum.PsuCapacity then
                         why = "nguồn của máy quá yếu cho " .. Machine.Part(id).Name
                     elseif watts > spare then
@@ -960,9 +966,24 @@ function Do.upgrade(once)
     end
     rest("upgrade", 15)
     local p, why = Do.plan()
+    if once then        -- in tinh trang that cua tung may de doi chieu khi card khong lap duoc
+        for _, c in ipairs(Do.cases()) do
+            local s, cards = Machine.Summary(c.machine), {}
+            for _, k in ipairs(Machine.Sockets(c.machine)) do
+                if k.Kind == "Gpu" then
+                    table.insert(cards, k.Part and k.Part.Id or "trong")
+                end
+            end
+            log(string.format("may %s: %s | %s | RAM %d/%d GB, dien %d/%d W, gio %d", tostring(c.model:GetAttribute("PartId")), c.on and "chay" or "TAT",
+                table.concat(cards, ","), s.RamNeedGB, s.RamGB, s.Draw, s.PsuCapacity, s.Airflow))
+        end
+        for _, m in ipairs(U.parts(function(x) return string.find(tostring(x:GetAttribute("Contains") or x:GetAttribute("PartId")), "Gpu", 1, true) == 1 end)) do
+            log("card", tostring(m:GetAttribute("Contains") or m:GetAttribute("PartId")), tostring(m:GetAttribute("Kind")), tostring(m:GetAttribute("State")))
+        end
+    end
     if not p then
         if once then
-            log("chua co card nao dang nang" .. (why and " (xem ly do o tab Shop)" or ""))
+            log("chua co card nao dang nang" .. (why and " (ly do ghi o tab Shop)" or ""))
         end
         return
     end
@@ -1936,7 +1957,7 @@ every("menu", 0.5, function()
         end
     end
     text.up = S.upText
-    text.advice = tier and U.cash() >= price * 1.2 and paint("info", "Đủ tiền chuyển lên " .. tier .. ": mở card mạnh hơn (tab Shop)") or S.upText
+    text.advice = U.num("SiteCompute") <= 0 and paint("bad", "Không máy nào chạy! Kiểm tra dây điện và dây mạng của máy.") or tier and U.cash() >= price * 1.2 and paint("info", "Đủ tiền chuyển lên " .. tier .. ": mở card mạnh hơn (tab Shop)") or S.upText
     text.house = "Đang ở: " .. U.tier() .. "\n" .. (tier and "Kế tiếp: " .. tier .. " " .. paint("money", "$" .. U.money(price)) or paint("dim", "Đã là nhà lớn nhất ở phố"))
     if Mod.Santa then
         local now = Mod.Santa.Now(U.now(), workspace:GetAttribute("SantaClock"))
