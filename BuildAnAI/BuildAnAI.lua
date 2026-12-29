@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.9.1"
+local VERSION = "0.10"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -788,6 +788,246 @@ function Do.boxes()
     end
 end
 
+-- DON BE GIAO HANG. Gap thung xong bia van nam lai; be day thi server giu phan con lai cua don (B_Economy:98 "No room by your delivery pad").
+-- Bia, vo thung rong: Take -> Gather (om them bia trong 6 stud, toi da 8) -> dung canh thung rac Building.RecycleBin -> Recycle (GrabController:7185, 7833).
+function Do.building()
+    local any = U.parts(function(x) return x:GetAttribute("State") == "Loose" end)[1]
+    local ok, lot = pcall(function() return any and Mod.LotAccess.LotFor(any) end)
+    return ok and lot and lot:FindFirstChild("Building") or nil
+end
+function Do.empties()
+    local covered, list = {}, {}
+    for _, m in ipairs(U.parts()) do
+        if type(m:GetAttribute("On")) == "string" then
+            covered[m:GetAttribute("On")] = true
+        end
+    end
+    for _, m in ipairs(U.parts(function(x) return x:GetAttribute("Kind") == "Box" and x:GetAttribute("State") == "Loose" end)) do
+        local flat, uid = m:GetAttribute("Flat") == true, m:GetAttribute("Uid")
+        local id = tostring(m:GetAttribute("PartId"))
+        local empty = m:GetAttribute("Open") == true and (tonumber(m:GetAttribute("Count")) or 0) <= 0 and (m:GetAttribute("Content") or "") == ""
+        if (flat or empty) and not covered[uid] and not m:GetAttribute("Locked") and not string.find(id, "Pallet") and not string.find(id, "Container") and ready("bin" .. uid) then
+            table.insert(list, { model = m, uid = uid, flat = flat })
+        end
+    end
+    return list
+end
+function Do.clean()
+    if not (ON.flat or ON.build) or S.held or not ready("clean") or not U.free() then
+        return
+    end
+    rest("clean", 10)
+    local list = Do.empties()
+    local waiting = #(U.save().Economy.Orders or {}) > 0
+    if #list == 0 or #list < 3 and not waiting and not ready("cleanFew") then
+        return
+    end
+    rest("cleanFew", 120)
+    local house = Do.building()
+    local bin, r = house and house:FindFirstChild("RecycleBin"), U.hrp()
+    if not bin or not r then
+        rest("clean", 300)
+        log("don bia: khong thay thung rac trong nha")
+        return
+    end
+    Work.leave()
+    S.status = "dọn thùng rỗng"
+    local back, gone, fails = r.Position, 0, 0
+    for _, e in ipairs(list) do
+        if not e.flat and fails < 3 then       -- gap truoc de om duoc nhieu tam mot lan
+            local ok, code = Do.near(e.model, "PartIntent", "Flatten", e.uid)
+            rest("bin" .. e.uid, ok and 1 or 60)
+            fails = fails + ((ok or code == "AlreadyFlat") and 0 or 1)
+        end
+    end
+    fails = 0
+    for _ = 1, 5 do
+        local e
+        for _, x in ipairs(Do.empties()) do
+            e = e or x.flat and x or nil
+        end
+        if not e or fails >= 2 or not alive() or (U.attr("Glitch") or "") ~= "" then
+            break
+        end
+        local at = e.model:GetPivot().Position
+        rest("bin" .. e.uid, 60)
+        U.tele(at + Vector3.new(0, 2.5, 1.5))
+        local ok, code, text = U.call("PartIntent", "Take", e.uid)
+        if ok then
+            S.held = { uid = e.uid, at = CFrame.new(at) }
+            local more, n = U.call("PartIntent", "Gather", e.uid)
+            local spot = bin:GetPivot().Position
+            local d = Vector3.new(back.X - spot.X, 0, back.Z - spot.Z)
+            U.tele(spot + (d.Magnitude > 1 and d.Unit * 3.5 or Vector3.new(0, 0, 3.5)) + Vector3.new(0, 1.5, 0))
+            ok, code, text = U.call("PartIntent", "Recycle")
+            if ok then
+                S.held = nil
+                gone = gone + 1 + (more and tonumber(n) or 0)
+            end
+        end
+        if not ok then
+            fails = fails + 1
+            log("don bia:", tostring(code), U.why(code, text))
+            if S.held then          -- tra xuong cho cu, khong duoc thi Do.tidy lo
+                Do.go(at)
+                Do.part("tra bia ve cho cu", at, "PutDown", e.uid, CFrame.new(at + Vector3.new(0, 0.1, 0)))
+                break
+            end
+        end
+    end
+    U.tele(back)
+    if gone > 0 then
+        S.binned = (S.binned or 0) + gone
+        log("don bia: vut " .. gone .. " thung rong")
+    end
+    rest("clean", fails > 0 and gone == 0 and 120 or 5)
+end
+-- DIEU HOA PHONG MAY (RoomAC, 45.000 do, tha 30.000 W, an 9.000 W va so W do cung thanh nhiet). Chi lam mat khi dung tren be
+-- Building.CoolingPads (Attachment ten "Pad..."), cam o AcPad cua be do va bat cong tac (B_Store:353, RackView PadFor:2352, ThermoController:1390).
+function Do.acs()
+    local net, list = Do.net(), {}
+    for _, m in ipairs(U.parts(function(x) return x:GetAttribute("Kind") == "RoomAC" end)) do
+        local cord = m:FindFirstChild("Cord")
+        local plug = cord and cord:FindFirstChild("EndA")
+        local host = plug and Do.hostOf(net, plug)
+        table.insert(list, { model = m, uid = m:GetAttribute("Uid"), plug = plug, on = m:GetAttribute("Powered") == true,
+            pad = host and string.find(host.Name, "^AcPad") ~= nil })
+    end
+    return list, net
+end
+function Do.cool()
+    S.cooling = false
+    if not ON.build or not ready("cool") or not U.free() or S.build or S.held then
+        return
+    end
+    rest("cool", 10)
+    local kind = Mod.Heat and Mod.Heat.Cooling.RoomAC
+    local list, net = Do.acs()
+    local pads = {}
+    for _, h in ipairs(kind and net.list or {}) do
+        local id = string.find(h.Name, "^AcPad") and tonumber(h:GetAttribute("Circuit"))
+        for _, p in ipairs(id and not net.dead[id] and Do.ports(h) or {}) do
+            if p.role == "Source" and not p.plug and Do.room(net, id) >= kind.Draws and Do.room(net, 1) >= kind.Draws then
+                table.insert(pads, p)
+            end
+        end
+    end
+    local load, shed = Do.heat()
+    local hot = shed * 0.95 - load < 2300        -- khong con cho cho mot may chu N4 nua
+    if (S.acFails or 0) >= 3 then
+        S.acFails = 0
+        rest("cool", 600)
+        return
+    end
+    local function fail(why)
+        S.acFails = (S.acFails or 0) + 1
+        S.coolWhy = why
+        log("dieu hoa: lan " .. S.acFails .. " chua xong")
+    end
+    for _, a in ipairs(list) do
+        if a.pad and not a.on then
+            if os.clock() - (S.acAt or -1e9) > 25 then     -- Switch la nut dao: chi bam khi chac dang tat, cach nhau 25 giay
+                S.acAt, S.cooling = os.clock(), true
+                local ok, code, text = Do.near(a.model, "PowerIntent", "Switch", a.uid)
+                task.wait(1.5)
+                local on = a.model:GetAttribute("Powered") == true
+                log("bat dieu hoa:", ok and (on and "dang chay" or "da bam, chua thay chay") or tostring(code) .. " " .. U.why(code, text))
+                if on then
+                    S.acFails, S.coolWhy, S.acBuy, S.rest.build = 0, nil, nil, nil
+                else
+                    fail("đã cắm điều hoà nhưng chưa bật được")
+                end
+            end
+            return
+        elseif not a.pad and a.plug and a.model:GetAttribute("State") == "Loose" then
+            S.cooling = true
+            return Do.padAc(a, pads, fail)
+        end
+    end
+    if not hot then
+        S.coolWhy = nil
+        return
+    elseif #pads == 0 then
+        return
+    end
+    local box = U.parts(function(x) return x:GetAttribute("Kind") == "Box" and x:GetAttribute("Contains") == "RoomAC" and x:GetAttribute("Open") ~= true end)[1]
+    if box then
+        S.cooling = true
+        Work.leave()
+        if not Do.unbox(box, "RoomAC") then
+            fail("không mở được thùng điều hoà")
+        end
+        return
+    elseif S.acBuy and os.clock() - S.acBuy < 1200 then
+        S.coolWhy = "đã mua điều hoà, đang chờ giao"
+        return
+    end
+    local ctx = U.shopCtx()
+    if U.cash() * Cfg.buildPct / 100 < 180000 then      -- 45.000 dieu hoa + mot may chu de dung toi no
+        ctx.Cash = 1e300
+        S.coolWhy = Economy.CanBuy("RoomAC", 1, ctx) and "phòng đã nóng tới mức, đang để dành tiền mua điều hoà" or nil
+        return
+    end
+    local ok, code, text = Economy.CanBuy("RoomAC", 1, ctx)
+    if ok then
+        ok, code, text = U.call("ShopIntent", "Buy", "RoomAC", 1)
+        log("mua dieu hoa RoomAC:", ok and "xong, doi giao" or U.why(code, text))
+    end
+    S.acBuy = ok and os.clock() or nil
+    S.coolWhy = ok and "đã mua điều hoà, đang chờ giao" or "chưa mua được điều hoà"
+    rest("cool", ok and 15 or 120)
+end
+-- Dua dieu hoa len be con o trong gan nhat roi cam day.
+function Do.padAc(a, pads, fail)
+    local house = Do.building()
+    local room = house and house:FindFirstChild("CoolingPads")
+    local best, port, far
+    for _, d in ipairs(room and room:GetDescendants() or {}) do
+        if d:IsA("Attachment") and string.sub(d.Name, 1, 3) == "Pad" then
+            for _, p in ipairs(pads) do
+                local gap = (p.at - d.WorldPosition).Magnitude
+                if not best or gap < far then       -- o nao gan be nao nhat thi la o cua be do
+                    best, port, far = d, p, gap
+                end
+            end
+        end
+    end
+    local body, r = Mod.Handling.RootOf(a.model), U.hrp()
+    if not best or not body or not r then
+        return fail("không thấy bệ đặt điều hoà còn trống")
+    end
+    Work.leave()
+    S.status = "đặt điều hoà"
+    local back, home, look = r.Position, a.model:GetPivot(), best.WorldCFrame.LookVector
+    look = Vector3.new(look.X, 0, look.Z).Unit
+    local at = best.WorldPosition + Vector3.new(0, body.Size.Y / 2, 0)
+    local there = (Vector3.new(home.Position.X - at.X, 0, home.Position.Z - at.Z)).Magnitude < 0.6
+    local ok = there
+    if not there then
+        log(string.format("dieu hoa: day toi be %s (%.0f,%.0f,%.0f), o %s cach %.1f stud", best.Name, at.X, at.Y, at.Z, port.host.Name, far))
+        ok = Do.uncover(a.model)
+        Do.go(home.Position)
+        ok = ok and Do.part("nhac dieu hoa", home.Position, "Take", a.uid)
+        if ok then
+            local d = Vector3.new(back.X - at.X, 0, back.Z - at.Z)
+            U.tele(best.WorldPosition + (d.Magnitude > 1 and d.Unit * 5 or look * 5) + Vector3.new(0, 2.5, 0))
+            ok = Do.part("dat dieu hoa len be", nil, "PutDown", a.uid, CFrame.lookAt(at, at - look))
+            if not ok then
+                Do.go(home.Position)
+                Do.part("tra dieu hoa ve cho cu", home.Position, "PutDown", a.uid, home)
+            end
+        end
+    end
+    if ok then
+        S.rest["ac" .. a.uid] = nil
+        ok = Do.cord({ key = "ac" .. a.uid, type = port.type, source = { a.plug, port }, toward = at })
+    end
+    U.tele(back)
+    if not ok then
+        fail("chưa đặt hoặc chưa cắm được điều hoà")
+    end
+    rest("cool", 3)
+end
 -- NANG CARD. May cua minh doc tu attribute MachineJson; thu lap bang chinh ham cua game (Machine.Seat / Compute) roi moi lam that.
 function Do.cases(empty)
     local list = {}
@@ -1591,7 +1831,11 @@ function Do.heat()
         end
     end
     local open = door and door:GetAttribute("Open") == true
-    return load, room.Shed + ((open or ON.door) and extra or 0), room.Shed, door, open
+    local ac, cooled = Mod.Heat.Cooling.RoomAC, 0
+    for _ in ipairs(ac and U.parts(function(x) return x:GetAttribute("Kind") == "RoomAC" and x:GetAttribute("Powered") == true end) or {}) do
+        load, cooled = load + ac.Draws, cooled + ac.Removes
+    end
+    return load, room.Shed + cooled + ((open or ON.door) and extra or 0), room.Shed + cooled, door, open
 end
 function Do.door()
     if not ON.door or not ready("door") or not U.free() then
@@ -1777,7 +2021,7 @@ function Do.rackSpot(net)
             local id = Do.hostCircuit(net, r.model)
             local drop = not id and Do.dropNear(net, r.model:GetPivot().Position, 7)
             id = id or drop and drop.circuit
-            local room = id and not net.dead[id] and Do.room(net, id) or 0
+            local room = id and not net.dead[id] and math.min(Do.room(net, id), Do.room(net, 1)) or 0      -- mach 1 la cau dao tong
             if room > 0 and (not best or room > most) then
                 best, most = r, room
             end
@@ -1927,6 +2171,7 @@ function Do.rack()
                 ok = ok and k.model:GetAttribute("Bolted") == true
             end
             log("tu may chu:", ok and "da bat vit" or "chua bat vit duoc")
+            S.rackBuy = not ok and S.rackBuy or nil       -- tu nay xong thi lan sau het ray duoc mua tu nua
             return done(ok, "chưa đặt được tủ vào ô " .. bay.bay)
         end
     end
@@ -2049,7 +2294,7 @@ function Do.buildPlan()
         return nil, S.splitWhy or "đang tìm chỗ đặt thêm bộ chia điện"
     end
     if watts < 150 then
-        return nil, room < 150 and "mạch điện đã đầy" or "phòng quá nóng, không thêm máy được"
+        return nil, room < 150 and "mạch điện đã đầy" or S.coolWhy or "phòng quá nóng, không thêm máy được"
     end
     local stock, price, byKind = Do.market()
     local now, budget = U.num("SiteCompute"), U.cash() * Cfg.buildPct / 100
@@ -2116,6 +2361,8 @@ function Do.part(name, near, ...)
         S.held = { uid = uid, at = m and near and CFrame.new(near) or nil }
     elseif ok and (verb == "PutDown" or verb == "Seat" or verb == "Rack") then
         S.held = nil
+    elseif code == "HandsFull" then
+        S.full = S.full or os.clock()
     end
     log("rap: " .. name .. ":", ok and "xong" or tostring(code) .. " " .. U.why(code, text))
     return ok, code
@@ -2130,6 +2377,7 @@ function Do.tidy()
             S.splitFails, S.splitWhy, S.splitBuy, S.wireSince, S.needPower, S.wantDrop = 0, nil, nil, nil, false, false
             S.netFails, S.netWhy, S.netBuy, S.netAt, S.needNet, S.wantNet = 0, nil, nil, nil, false, false
             S.rackFails, S.rackWhy, S.rackBuy = 0, nil, nil
+            S.acFails, S.coolWhy, S.acBuy, S.acAt = 0, nil, nil, nil
             for key in pairs(S.rest) do
                 if string.sub(key, 1, 4) == "wire" or string.sub(key, 1, 2) == "pw" or key == "split" or key == "switch" then
                     S.rest[key] = nil
@@ -2137,6 +2385,12 @@ function Do.tidy()
             end
         end
         S.home = U.tier()
+    end
+    if not held and S.full and os.clock() - S.full > 20 then       -- inject lai giua chung: do ban cu dang cam van nam tren tay
+        local mine = U.parts(function(x) return x:GetAttribute("State") == "Held" and x:GetAttribute("Holder") == LP.UserId end)[1]
+        S.full = nil
+        held = mine and { uid = mine:GetAttribute("Uid") } or nil
+        S.held = held
     end
     if not held or not ready("tidy") or not U.free() then
         return
@@ -3079,13 +3333,20 @@ function Do.build()
                     end
                     return
                 end
-            elseif os.clock() - b.bought[id] > 240 then     -- khong mua lai lan hai: co the hang da toi ma hub khong nhan ra
-                return Do.buildStop("đã mua " .. id .. " mà 4 phút chưa thấy hàng", true)
+            elseif os.clock() - b.bought[id] > (#(U.save().Economy.Orders or {}) > 0 and 1200 or 240) then
+                -- Do 29/12 20:22: be giao hang day bia nen hang khong ve, hub ngung han hai tieng. Gio 10 phut sau tinh lai tu dau, hang ve tre van duoc dung.
+                Do.buildStop("đã mua " .. id .. " mà chưa thấy hàng", true)
+                S.stopTill = S.stops < 6 and os.clock() + 600 or nil
+                return
             end
         end
     end
     if lack then
-        S.status = "chờ giao linh kiện"
+        local since = os.clock()
+        for _, t in pairs(b.bought) do
+            since = math.min(since, t)
+        end
+        S.status = os.clock() - since > 100 and "chờ hàng, có thể chỗ giao hàng đang đầy đồ" or "chờ giao linh kiện"
         return
     end
     Work.leave()
@@ -3424,7 +3685,7 @@ every("viec", 0.5, function()
     end
     S.status = not ON.farm and "chỉ ráp máy (FARM đang tắt)" or Work.inside() and "trong xưởng Santa" or "đang theo dõi"
     -- Nguoi dung bat rieng "Tu rap may moi" thi van phai chay duoc: chi lam cac viec cua may, khong huan luyen hay vao xuong.
-    for _, name in ipairs(not ON.farm and { "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "build", "rack", "row" } or { "glitch", "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "train", "deals", "build", "rack", "upgrade", "row", "boxes", "autoJob", "santa", "move" }) do
+    for _, name in ipairs(not ON.farm and { "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "clean", "cool", "build", "rack", "row" } or { "glitch", "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "train", "deals", "clean", "cool", "build", "rack", "upgrade", "row", "boxes", "autoJob", "santa", "move" }) do
         local ok, err = pcall(Do[name])
         if not ok and S["err" .. name] ~= tostring(err) then
             S["err" .. name] = tostring(err)
@@ -3908,7 +4169,7 @@ section("Tong quan", function()
     label(g, "deal")
     g:AddDivider("Chế độ")
     toggle(g, "BAIFarm", "BẬT FARM", "farm", "Huấn luyện, sửa sự cố, bật máy, làm hợp đồng, xưởng Santa.")
-    toggle(g, "BAIBuild", "Tự ráp máy mới", "build", "Chạy cả khi FARM tắt. Hub tự mua dây và linh kiện, ráp, cắm dây và bật máy. Ở nhà kho còn dựng tủ rack và ráp máy chủ Corbel N4 cho card loại tủ. Tốn tiền thật của công ty.")
+    toggle(g, "BAIBuild", "Tự ráp máy mới", "build", "Chạy cả khi FARM tắt. Hub tự mua dây và linh kiện, ráp, cắm dây và bật máy. Ở nhà kho còn dựng tủ rack và ráp máy chủ Corbel N4 cho card loại tủ, phòng nóng tới mức thì mua điều hoà. Tốn tiền thật của công ty.")
     label(g, "build")
     toggle(g, "BAIWork", "Xưởng Santa", "work", "Cần bật FARM. Hub tự vào xưởng nâng máy rồi về.")
     toggle(g, "BAIRewards", "Tự nhận quà miễn phí", "rewards", "Thùng quà hằng ngày và Frost Pass. Chạy cả khi FARM tắt.")
@@ -3952,7 +4213,7 @@ section("Farm", function()
     toggle(d, "BAISkip", "Bỏ thư không đủ điểm", "dealSkip", "Game gửi thư mới sau 5 phút.")
     local b = tabs.farm:AddRightGroupbox("Thùng hàng", "package")
     toggle(b, "BAIOpen", "Tự mở thùng", "openBox", "Đồ trong thùng sẽ nằm ra sàn.")
-    toggle(b, "BAIFlat", "Tự gấp thùng rỗng", "flat")
+    toggle(b, "BAIFlat", "Tự dọn thùng rỗng", "flat", "Gấp thùng rỗng rồi mang bỏ thùng rác. Chỗ giao hàng đầy thì game không giao hàng nữa. Bật Tự ráp máy mới thì hub cũng tự dọn.")
 end)
 
 section("Shop", function()
@@ -4127,6 +4388,9 @@ every("menu", 0.5, function()
     text.wire = S.wireWhy and paint("bad", S.wireWhy) or paint("dim", "Dây: chưa thấy máy nào hở dây  •  đã cắm " .. (S.wired or 0) .. " sợi")
     text.build = not ON.build and paint("dim", "Tắt") or S.buildStop and paint("bad", "Đã ngừng: " .. S.buildStop)
         or S.build and paint("info", "Đang ráp: " .. tostring(S.build.plan.name) .. string.format(" (+%.0f TF)", S.build.plan.compute)) or paint("dim", S.buildWhy and "Chưa ráp: " .. S.buildWhy or "Đang tính") .. (S.built and "  •  đã ráp " .. S.built or "")
+    if ON.build and S.coolWhy then
+        text.build = text.build .. "\n" .. paint("dim", "Làm mát: " .. S.coolWhy)
+    end
     if ON.build and S.rackWhy then
         text.build = text.build .. "\n" .. paint("dim", "Tủ máy chủ: " .. S.rackWhy)
     end
