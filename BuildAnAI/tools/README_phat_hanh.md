@@ -1,9 +1,9 @@
-# ZoneHub - Build an AI (bản thử nghiệm 0.3)
+# ZoneHub - Build an AI (bản thử nghiệm 0.4)
 
 Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
 
 > **Lưu ý:** dùng script là trái luật Roblox, tài khoản có thể bị khóa. Nên dùng acc phụ.
-> Phần cắm dây và nâng máy còn mới, chưa thử trong game thật.
+> Phần ráp máy mới và nâng máy còn mới, chưa thử trong game thật.
 
 ## Cách chạy
 
@@ -22,7 +22,8 @@ Bấm nút tròn trên đỉnh màn hình hoặc phím Ctrl phải để ẩn/hi
 
 - Huấn luyện đời AI kế tiếp, bật lại cầu dao khi có sự cố lúc thi.
 - Bật lại máy đang tắt và cầu dao bị nhảy.
-- Cắm dây điện, dây mạng còn hở vào ổ điện và router trong tầm dây.
+- Cắm dây điện, dây mạng còn hở vào ổ điện và router. Thiếu dây thì mua thêm từng sợi (6 đến 18 đô).
+- Mở cửa ban công hoặc cửa garage khi máy sắp làm phòng quá nóng.
 - Ký hợp đồng có lời và nhận tiền khi xong.
 - Vào xưởng Santa mua máy, nâng máy, trả lời thư, rung chuông, rồi về nhà.
 
@@ -32,8 +33,9 @@ Thùng quà hằng ngày, Frost Pass và chống AFK chạy cả khi FARM tắt.
 
 | Chức năng | Ở tab | Lưu ý |
 |---|---|---|
+| Tự ráp máy mới (thử nghiệm) | Home | Tốn nhiều tiền: mua cả dàn linh kiện, ráp, cắm dây rồi bật máy |
 | Mua đồ của Santa | Event | Dùng tiền của công ty |
-| Tự nâng máy (thử nghiệm) | Shop | Tốn tiền: mua từng món card, RAM, nguồn rồi lắp vào máy đang có |
+| Tự nâng máy (thử nghiệm) | Shop | Tốn tiền: mua từng món card, RAM, nguồn, quạt rồi lắp vào máy đang có |
 | Tự gọi thợ điện | Shop | Tốn tiền |
 | Tự bán linh kiện rời | Shop | Bán là mất đồ |
 | Tự mở thùng, gấp thùng | Farm | Đồ trong thùng nằm ra sàn |
@@ -41,7 +43,7 @@ Thùng quà hằng ngày, Frost Pass và chống AFK chạy cả khi FARM tắt.
 ## Chưa làm được
 
 - Dây điện bị lỏng lúc thi: script thử cắm lại, không được thì đưa bạn tới nơi.
-- Ráp máy mới từ đầu: bạn tự làm.
+- Máy đặt trên tủ rack ở nhà kho: bạn tự làm.
 
 ## Báo lỗi
 
