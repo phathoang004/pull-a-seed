@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.4.1"
+local VERSION = "0.4.2"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -754,7 +754,7 @@ function Do.deals()
 end
 
 function Do.boxes()
-    if not (ON.openBox or ON.flat) or not ready("boxes") then
+    if not (ON.openBox or ON.flat) or not ready("boxes") or S.build then       -- dang rap thi de hub tu mo dung thung can
         return
     end
     rest("boxes", 6)
@@ -1062,11 +1062,11 @@ function Do.wire()
     end
     rest("wire", 6)
     local job, why, lead = Do.wirePlan()
-    if not job and (why and why ~= S.wireWhy or U.num("SiteCompute") <= 0 and ready("wireDiag")) then
+    if not job and (why and why ~= S.wireRaw or U.num("SiteCompute") <= 0 and ready("wireDiag")) then
         rest("wireDiag", 180)
         Do.wireDiag()
     end
-    S.wireWhy = why
+    S.wireWhy, S.wireRaw = why, why
     S.wireSince = why and (S.wireSince or os.clock()) or nil
     S.leads = S.leads or {}
     if not job and lead and ON.wireBuy and ready("lead" .. lead) and (S.leads[lead] or 0) < 3 and #(U.save().Economy.Orders or {}) == 0 then
@@ -1096,6 +1096,7 @@ function Do.wire()
         log("day " .. job.type .. ", " .. name .. ":", ok and "xong" or tostring(code) .. " " .. U.why(code, text))
         return ok, code
     end
+    local blocked
     local function plugIn(end_, toward, name)
         local plug, port = end_[1], end_[2]
         local uid, home = plug:GetAttribute("Uid"), plug:GetPivot()
@@ -1111,10 +1112,12 @@ function Do.wire()
         local flat = Vector3.new(d.X, 0, d.Z)
         flat = flat.Magnitude > 0.5 and flat.Unit * math.min(3.5, flat.Magnitude) or Vector3.new(0, 0, 0)
         U.tele(port.at + flat + Vector3.new(0, 2.5, 0))
-        if step("cam " .. name .. " vao " .. port.name, "Plug", uid, port.host, port.name) then
+        local ok, code = step("cam " .. name .. " vao " .. port.name, "Plug", uid, port.host, port.name)
+        if ok then
             task.wait(0.6)
             return true
         end
+        blocked = code == "NoRoom" and port.host:GetAttribute("HostKind") == "Machine" and port.host or nil
         U.tele(home.Position + Vector3.new(0, 3, 1))
         step("tra dau day ve cho cu", "PutDown", uid, home)
         return false
@@ -1126,6 +1129,9 @@ function Do.wire()
         end
         return not b or plugIn(b, a and a[2].at or Do.other(b[1]):GetPivot().Position, job.type == "Net" and "dau router" or "dau o dien")
     end)
+    if blocked and Do.nudge(blocked) then
+        S.rest[job.key] = nil
+    end
     U.tele(back)
     if not fine then
         log("loi cam day: " .. tostring(done))
@@ -1473,6 +1479,7 @@ function Do.door()
     end
     rest("door", 20)
     local load, _, bare, door, open = Do.heat()
+    S.heatText = string.format("%.0f/%.0fW,cua=%s", load, bare, door and (open and "mo" or "dong") or "khong thay")
     if not door or open or load < bare * 0.8 or (S.tries.door or 0) >= 3 then
         return
     end
@@ -1643,11 +1650,12 @@ function Do.buildPlan()
                     if not p or p.draw > watts then
                         break
                     end
+                    local tiny = p.compute < now * 0.15      -- dan be ti chi chiem cho cam va dien (do 29/12: hub mua ca dan +12 TF)
                     p.cost, p.caseId, p.uid, p.gpu, p.count = p.cost + first, caseId, uid, gpu, n
                     p.money = Do.earn(now + p.compute) - base
                     -- Suc may du ra van lam huan luyen nhanh hon: tinh them 5 moi TF. Lay dan co lai nhat sau 4 gio.
                     p.score = (p.money + p.compute * 5) * 240 - p.cost
-                    if p.score > 0 then
+                    if p.score > 0 and not tiny then
                         if p.cost <= budget and (not best or p.score > best.score) then best = p end
                         if not dream or p.score > dream.score then dream = p end
                     end
@@ -1689,6 +1697,29 @@ function Do.part(name, near, ...)
     log("rap: " .. name .. ":", ok and "xong" or tostring(code) .. " " .. U.why(code, text))
     return ok, code
 end
+-- Cong dien va mang nam o mat -X cua may; dau cam can khoang trong o do, vuong thi server tra NoRoom (CableController:4467-4511).
+function Do.portClear(spot, size, model)
+    return Mod.Handling.Clear(spot * CFrame.new(-(size.X / 2 + 1), 0, 0), Vector3.new(1.9, size.Y * 0.9, size.Z * 0.9), { model }) == true
+end
+-- May bi vuong cho cam: nhac len, dat lai gan do, xoay sao cho mat cam day hong. Day dang cam san neu bi tuot thi Do.wire cam lai.
+function Do.nudge(model)
+    local uid = model:GetAttribute("Uid")
+    S.tries["nudge" .. uid] = (S.tries["nudge" .. uid] or 0) + 1
+    if S.tries["nudge" .. uid] > 3 then
+        return false
+    end
+    local at = model:GetPivot()
+    Do.go(at.Position)
+    if not Do.part("nhac may bi vuong cho cam day", at.Position, "Take", uid) then
+        return false
+    end
+    if Do.place(model, at.Position) then
+        return true
+    end
+    Do.go(at.Position)
+    Do.part("tra may ve cho cu", at.Position, "PutDown", uid, at)
+    return false
+end
 -- Dat mon dang cam xuong san quanh mot diem. Cho dat do chinh ham cua game tinh (Handling.Drop, Settle), server dung cung ham do de xet.
 function Do.place(model, around, test)
     local H, r = Mod.Handling, U.hrp()
@@ -1698,13 +1729,20 @@ function Do.place(model, around, test)
         return false
     end
     local uid, size, floor, sent = model:GetAttribute("Uid"), body.Size, foot.Position.Y, 0
+    local case = model:GetAttribute("Kind") == "Case"
     for _, dist in ipairs({ 3, 4.5, 6, 8, 10 }) do
         for i = 0, 7 do
             local x, z = math.cos(i * math.pi / 4), math.sin(i * math.pi / 4)
             local at = Vector3.new(around.X + x * dist, floor, around.Z + z * dist)
             if not test or test(at) then
                 local hit = H.Drop(at + Vector3.new(0, 3, 0), 5, { model })
-                local spot = hit and math.abs(hit.Position.Y - floor) < 0.6 and H.Settle(CFrame.new(hit.Position + Vector3.new(0, size.Y / 2, 0)), size, { model })
+                local spot
+                for turn = 0, hit and math.abs(hit.Position.Y - floor) < 0.6 and (case and 3 or 0) or -1 do
+                    spot = spot or H.Settle(CFrame.new(hit.Position + Vector3.new(0, size.Y / 2, 0)) * CFrame.Angles(0, turn * math.pi / 2, 0), size, { model })
+                    if spot and case and not Do.portClear(spot, size, model) then
+                        spot = nil
+                    end
+                end
                 if spot then
                     U.tele(Vector3.new(at.X - x * 4, floor + 3, at.Z - z * 4))
                     sent = sent + 1
@@ -1842,6 +1880,10 @@ function Do.build()
     end
     local case
     for _, c in ipairs(Do.cases(true)) do
+        -- Vo may mua ve da bi mo thung truoc (nguoi choi tu mo): nhan luon cai vo rong do.
+        if not b.uid and c.model:GetAttribute("PartId") == b.plan.caseId and not c.on and (Machine.Summary(c.machine).Count.Motherboard or 0) == 0 then
+            b.uid = c.uid
+        end
         if c.uid == b.uid then
             case = c
         end
@@ -2240,9 +2282,9 @@ every("so lieu", 60, function()
     if ON.farm or ON.build then
         local tr = U.train()
         local v = Work.view()
-        print(string.format("[BuildAnAI] SO LIEU tien=%.0f thu=%.0f/p dien=%.0f/p gen=%s diem=%s hl=%s compute=%.1f nha=%s hopdong=%d sua=%d cheer=%.0f(%.0f/p) xuong=%s | %s",
+        print(string.format("[BuildAnAI] SO LIEU tien=%.0f thu=%.0f/p dien=%.0f/p gen=%s diem=%s hl=%s compute=%.1f nha=%s nong=%s hopdong=%d sua=%d cheer=%.0f(%.0f/p) xuong=%s | %s",
             U.cash(), U.num("IncomePerMin"), U.num("BillPerMin"), tostring(tr.Gen), tostring(tr.Grade),
-            tr.Run.Active and string.format("%.0f%%", 100 * tr.Run.Done / math.max(tr.Run.Size, 1e-9)) or "-", U.num("SiteCompute"), U.tier(), S.deals, S.fixed,
+            tr.Run.Active and string.format("%.0f%%", 100 * tr.Run.Done / math.max(tr.Run.Size, 1e-9)) or "-", U.num("SiteCompute"), U.tier(), S.heatText or "-", S.deals, S.fixed,
             v and v.Cheer or 0, v and v.Rate or 0, Mod.WorkCtl and Mod.WorkCtl.State() or "-", S.status))
     end
 end)

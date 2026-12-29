@@ -1,9 +1,9 @@
-# ZoneHub - Build an AI (bản thử nghiệm 0.4.1)
+# ZoneHub - Build an AI (bản thử nghiệm 0.4.2)
 
 Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
 
 > **Lưu ý:** dùng script là trái luật Roblox, tài khoản có thể bị khóa. Nên dùng acc phụ.
-> Phần ráp máy mới và nâng máy còn mới, chưa thử trong game thật.
+> Ráp máy mới và nâng máy đã chạy được trong game thật nhưng còn mới, có thể còn lỗi.
 
 ## Cách chạy
 
