@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.7.1"
+local VERSION = "0.8"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -36,7 +36,6 @@ local Cfg = {
     buyGroup = "Gpu",
     buyItem = "",
     buyQty = 1,
-    sellKind = "Gpu",       -- loai linh kien duoc ban khi bam nut / bat tu ban
     jobPct = 50,            -- tho dien: chi goi khi gia khong qua tung nay % tien
     santaPct = 50,          -- mon cua Santa: chi mua khi gia khong qua tung nay % tien
     santaKind = "card",     -- card = chi card giang sinh | deal = ca do giam gia | all = moi thu
@@ -766,6 +765,9 @@ function Do.boxes()
             covered[m:GetAttribute("On")] = true
         end
     end
+    for _, uid in ipairs(ON.sell and Do.sellList() or {}) do      -- sap ban nguyen thung, khoi mo
+        covered[uid] = true
+    end
     local done = 0
     for _, m in ipairs(U.parts(function(x) return x:GetAttribute("Kind") == "Box" and x:GetAttribute("State") == "Loose" and x:GetAttribute("Flat") ~= true end)) do
         local uid = m:GetAttribute("Uid")
@@ -806,7 +808,7 @@ function Do.cases(empty)
 end
 -- DAY. Cho cam = model tag PortHost (HostKind Machine / Outlet / Router / PowerStrip), moi cong la Attachment "Port_<ten>" co
 -- PortType, PortRole, Plugged = Uid cua dau day (CableController:4389, 4697-4718). Dau day = Kind "Plug", nam trong model day, ten EndA / EndB.
-Do.SOURCE = { Outlet = true, Router = true, PowerStrip = true, DropSplitter = true, DryerSplitter = true }
+Do.SOURCE = { Outlet = true, Router = true, PowerStrip = true, DropSplitter = true, DryerSplitter = true, NetSwitch = true }
 function Do.net()
     local net, me = { hosts = {}, plugs = {}, list = {} }, U.home()
     for _, h in ipairs(CollectionService:GetTagged("PortHost")) do
@@ -907,9 +909,17 @@ end
 -- Tim mot day can cam: { sink = {dau day, cong}, source = {dau day, cong} }, ben nao cam roi thi bo trong.
 function Do.wirePlan()
     local net, why, lead = Do.net(), nil, nil
+    local lack = false      -- S.needNet = true: co may khong con cong mang nao, Do.switch dat them bo chia mang
     local need = false      -- S.needPower = true: co may khong con o nao du suc, xa may cung khong (Do.split dat them bo chia)
     local cases = Do.cases()
     table.sort(cases, function(a, b) return (Machine.Compute(a.machine)) > (Machine.Compute(b.machine)) end)
+    for _, h in ipairs(net.list) do     -- cong Up cua bo chia mang: noi truoc, chi noi vao router
+        local cord = h:GetAttribute("HostKind") == "NetSwitch" and h:FindFirstChild("Cord")
+        local plug = cord and cord:FindFirstChild("EndA")
+        if plug and plug:GetAttribute("State") == "Plugged" then
+            table.insert(cases, 1, { switch = h, uid = h.Name })
+        end
+    end
     local pairsOf = {}
     for _, plug in pairs(net.plugs) do
         local cable, other = plug.Parent, Do.other(plug)
@@ -930,7 +940,7 @@ function Do.wirePlan()
     end
     local sources = {}
     for _, h in ipairs(net.list) do
-        if Do.SOURCE[h:GetAttribute("HostKind")] then
+        if Do.SOURCE[h:GetAttribute("HostKind")] and Do.netLive(net, h) then
             for _, p in ipairs(Do.ports(h)) do
                 if p.role == "Source" and os.clock() - ((S.badPort or {})[h.Name .. "/" .. p.name] or -1e9) > 600 then
                     p.circuit = p.type == "Power" and Do.hostCircuit(net, h) or nil
@@ -943,7 +953,7 @@ function Do.wirePlan()
     local function pick(sink, len, draw)
         local best, short, full
         for _, p in ipairs(sources) do
-            if p.type == sink.type and p.plug == nil then
+            if p.type == sink.type and p.plug == nil and (sink.name ~= "Up" or p.host:GetAttribute("HostKind") == "Router") then
                 local dist = (p.at - sink.at).Magnitude
                 if p.type == "Power" and (not p.circuit or net.dead[p.circuit] or Do.room(net, p.circuit) < draw) then
                     full = true
@@ -960,10 +970,10 @@ function Do.wirePlan()
         return best, short, full
     end
     for _, c in ipairs(cases) do
-        if (Machine.Compute(c.machine)) > 0 and c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail")
+        if c.switch or (Machine.Compute(c.machine)) > 0 and c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail")
             and not (S.build and S.build.uid == c.uid) then
-            local draw = Machine.Draw(c.machine)
-            for _, sink in ipairs(Do.ports(Do.caseHost(net, c))) do
+            local draw = c.switch and 0 or Machine.Draw(c.machine)
+            for _, sink in ipairs(Do.ports(c.switch or Do.caseHost(net, c))) do
                 local key = "wire" .. c.uid .. sink.name
                 local word = sink.type == "Power" and "dây điện" or "dây mạng"
                 if sink.role == "Sink" and (sink.type == "Power" or sink.type == "Net") then
@@ -971,6 +981,8 @@ function Do.wirePlan()
                     local far = plug and Do.other(plug)
                     if sink.type == "Power" and (not plug or far and loose(far)) and not pick(sink, 1e9, draw) then
                         need, S.needPower = true, true
+                    elseif sink.type == "Net" and not plug and not c.switch and not pick(sink, 1e9, 0) then
+                        lack, S.needNet = true, true
                     end
                     if far and loose(far) then              -- moi cam mot dau vao may
                         for _, w in ipairs(pairsOf) do
@@ -1000,7 +1012,7 @@ function Do.wirePlan()
                                             local h = Do.hostOf(net, away)
                                             local kind = h and h:GetAttribute("HostKind")
                                             local id = h and sink.type == "Power" and Do.hostCircuit(net, h)
-                                            if h and (kind == "Router" or id and not net.dead[id] and Do.room(net, id) >= draw)
+                                            if h and (kind == "Router" or kind == "NetSwitch" and not c.switch and Do.netLive(net, h) or id and not net.dead[id] and Do.room(net, id) >= draw)
                                                 and (away:GetPivot().Position - sink.at).Magnitude <= w.len - 0.3 and ready(key) then
                                                 return { key = key, type = sink.type, sink = { near, sink } }
                                             end
@@ -1023,7 +1035,7 @@ function Do.wirePlan()
             end
         end
     end
-    S.needPower = need
+    S.needPower, S.needNet = need, lack
     return nil, why, lead
 end
 -- In nhung gi hub thay ra console, de biet vi sao khong cam duoc.
@@ -1083,7 +1095,7 @@ function Do.wire()
         rest("wireDiag", 180)
         Do.wireDiag()
     end
-    S.wireWhy, S.wireRaw = S.needPower and S.splitWhy or why, why
+    S.wireWhy, S.wireRaw = S.needPower and S.splitWhy or S.needNet and S.netWhy or why, why
     S.wireSince = why and (S.wireSince or os.clock()) or nil
     S.leads = S.leads or {}
     if not job and lead and ON.wireBuy and ready("lead" .. lead) and (S.leads[lead] or 0) < 3 and #(U.save().Economy.Orders or {}) == 0 then
@@ -1639,7 +1651,7 @@ function Do.spots(draw)
             local room = id and not net.dead[id] and Do.room(net, id) or 0
             for _, p in ipairs(Do.ports(h)) do
                 if p.role == "Source" and p.plug == nil then
-                    if p.type == "Net" then
+                    if p.type == "Net" and Do.netLive(net, h) then
                         table.insert(nets, p)
                     elseif p.type == "Power" then
                         table.insert(all, { at = p.at, room = room })
@@ -1661,7 +1673,7 @@ function Do.spots(draw)
     return nets, powers, most
 end
 function Do.buildPlan()
-    S.saving, S.wantDrop = false, false
+    S.saving, S.wantDrop, S.wantNet = false, false, false
     if not ON.wire then
         return nil, "cần bật Tự cắm dây trước"
     elseif S.rowUndo or os.clock() - (S.cordAt or -1e9) < 15 then     -- day dang tuot: o trong luc nay la o cua may cu, dung tinh cho dan moi
@@ -1673,8 +1685,13 @@ function Do.buildPlan()
     end
     local nets, _, room = Do.spots(0)
     local load, shed = Do.heat()
-    if #nets == 0 then
-        return nil, "router hết cổng mạng"
+    -- Cong router cuoi cung de danh noi bo chia mang.
+    S.wantNet = #nets <= 1
+    S.netSince = S.wantNet and (S.netSince or os.clock()) or nil
+    if S.wantNet and (S.netting or os.clock() - S.netSince < 20) then
+        return nil, S.netWhy or "đang thêm bộ chia mạng"
+    elseif #nets == 0 then
+        return nil, S.netWhy or "router hết cổng mạng"
     end
     local watts = math.min(room, shed * 0.95 - load)
     -- Nha kho: con it dien thi dat them bo chia truoc, dan lon loi hon dan be ti. Nha khac khong co o 208 V: sau 20 giay cu tinh tiep.
@@ -1786,8 +1803,9 @@ function Do.tidy()
             log("da sang nha " .. U.tier() .. ", do lai o dien va cam day tu dau")
             S.tries, S.badPort, S.leads, S.build, S.buildStop, S.rowUndo, S.rowOff, S.rowRuns = {}, nil, {}, nil, nil, nil, nil, nil
             S.splitFails, S.splitWhy, S.splitBuy, S.wireSince, S.needPower, S.wantDrop = 0, nil, nil, nil, false, false
+            S.netFails, S.netWhy, S.netBuy, S.netAt, S.needNet, S.wantNet = 0, nil, nil, nil, false, false
             for key in pairs(S.rest) do
-                if string.sub(key, 1, 4) == "wire" or string.sub(key, 1, 2) == "pw" or key == "split" then
+                if string.sub(key, 1, 4) == "wire" or string.sub(key, 1, 2) == "pw" or key == "split" or key == "switch" then
                     S.rest[key] = nil
                 end
             end
@@ -1996,6 +2014,193 @@ function Do.settleCase(model, draw)
     Do.part("tra vo may ve cho cu", home.Position, "PutDown", model:GetAttribute("Uid"), home)
     return false
 end
+-- Dat mot thiet bi co day rieng (one = { model, plug }) vao cho diem cao nhat ma day toi mot trong cac o "ports", roi cam vao o do.
+-- score(at) tra nil = cho nay khong dung duoc. Tra ve: cam duoc chua, o da chon, so cho da xet.
+function Do.plant(one, ports, reach, step, name, score)
+    local model, H, r = one.model, Mod.Handling, U.hrp()
+    local home, back = model:GetPivot(), r and r.Position
+    local foot, body = r and H.Drop(back, 14, { model }), H.RootOf(model)
+    if not foot or not body then
+        return false, nil, 0
+    end
+    Work.leave()
+    S.status = "đặt thiết bị điện, mạng"
+    local floor, list = Do.floor(model) or foot.Position.Y, {}
+    local function socket(at)        -- o trong tam day, uu tien o gan nhat
+        local best, far
+        for _, p in ipairs(ports) do
+            local d = (p.at - at).Magnitude
+            if d <= reach and (not best or d < far) then
+                best, far = p, d
+            end
+        end
+        return best
+    end
+    local wideX = math.floor(reach / step) * step
+    for _, p in ipairs(ports) do
+        for x = -wideX, wideX, step do
+            for z = -wideX, wideX, step do
+                local at = Vector3.new(p.at.X + x, floor, p.at.Z + z)
+                local s = socket(at) == p and score(at)
+                if s then
+                    table.insert(list, { at = at, score = s })
+                end
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.score > b.score end)
+    local here = socket(home.Position) and score(home.Position)
+    local placed = here and (not list[1] or here >= list[1].score - 12) or false
+    if not placed and list[1] and Do.uncover(model) then
+        log(string.format("%s: be tu (%.0f,%.0f,%.0f) toi gan (%.0f,%.0f,%.0f)", name, home.Position.X, home.Position.Y, home.Position.Z, list[1].at.X, floor, list[1].at.Z))
+        Do.go(home.Position)
+        if Do.part("nhac " .. name, home.Position, "Take", model:GetAttribute("Uid")) then
+            local wide = math.max(body.Size.X, body.Size.Z) + 2.4      -- chua cho cam quanh thiet bi
+            local function test(at)
+                local flat = Vector3.new(at.X, floor, at.Z)
+                return socket(flat) ~= nil and score(flat) and H.Clear(CFrame.new(Vector3.new(at.X, floor + 1.3, at.Z)), Vector3.new(wide, 1.6, wide), { model }) == true
+            end
+            local tried = {}
+            for _, e in ipairs(list) do
+                if #tried == 3 then
+                    wide = math.max(body.Size.X, body.Size.Z) + 0.4        -- chat qua thi bot khoang trong
+                end
+                local fresh = #tried < 6 and not placed
+                for _, t in ipairs(tried) do
+                    fresh = fresh and (t - e.at).Magnitude > 3.9
+                end
+                if fresh then
+                    table.insert(tried, e.at)
+                    placed = Do.place(model, e.at, test)
+                end
+            end
+            if not placed then
+                Do.go(home.Position)
+                Do.part("tra " .. name .. " ve cho cu", home.Position, "PutDown", model:GetAttribute("Uid"), home)
+            end
+        end
+    end
+    local at = model:GetPivot().Position
+    local port, done = placed and socket(at) or nil, false
+    if port then
+        done = Do.cord({ key = "plant" .. model.Name, type = port.type, source = { one.plug, port }, toward = at })
+    end
+    U.tele(back)
+    return done, port, #list
+end
+-- ROUTER HET CONG: NetSwitch (60 do) cam dien, noi cong "Up" ve router thi co them 4 cong mang (B_Cables:30, B_Store:375). Khong noi chuoi duoc.
+function Do.netLive(net, h)
+    local kind = h:GetAttribute("HostKind")
+    if kind ~= "NetSwitch" then
+        return true
+    end
+    local id = Do.hostCircuit(net, h)
+    if not id or net.dead[id] then
+        return false
+    end
+    for _, p in ipairs(Do.ports(h)) do
+        local plug = p.name == "Up" and p.plug and net.plugs[p.plug]
+        local far = plug and Do.hostOf(net, Do.other(plug))
+        if far and far:GetAttribute("HostKind") == "Router" then
+            return true
+        end
+    end
+    return false
+end
+function Do.switch()
+    S.netting = false
+    if not ON.wire or not ready("switch") or not U.free() or not (S.needNet or S.wantNet) then
+        return
+    end
+    rest("switch", 8)
+    local net, routers, powers, idle, wait = Do.net(), {}, {}, nil, false
+    for _, h in ipairs(net.list) do
+        local kind = h:GetAttribute("HostKind")
+        local id = Do.SOURCE[kind] and kind ~= "Router" and kind ~= "NetSwitch" and Do.hostCircuit(net, h)
+        for _, p in ipairs((kind == "Router" or id) and Do.ports(h) or {}) do
+            local bad = os.clock() - ((S.badPort or {})[h.Name .. "/" .. p.name] or -1e9) < 600
+            if p.role == "Source" and not p.plug and not bad then
+                if kind == "Router" and p.type == "Net" then
+                    table.insert(routers, p.at)
+                elseif p.type == "Power" and id and not net.dead[id] and Do.room(net, id) >= 60 then
+                    p.wall = kind == "Outlet"
+                    table.insert(powers, p)
+                end
+            end
+        end
+        if kind == "NetSwitch" then
+            local cord = h:FindFirstChild("Cord")
+            local plug = cord and cord:FindFirstChild("EndA")
+            if plug and plug:GetAttribute("State") ~= "Plugged" then
+                idle = { model = h, plug = plug }
+            elseif plug and not Do.netLive(net, h) then
+                wait = true
+            end
+        end
+    end
+    if wait and os.clock() - (S.netAt or 0) < 240 then      -- da co dien, Do.wire dang keo day tu router toi cong Up
+        S.netting, S.netWhy = true, "đang nối bộ chia mạng vào router"
+        return
+    elseif #routers == 0 or #powers == 0 then
+        S.netWhy = #routers == 0 and "router hết sạch cổng, rút bớt một dây mạng để nối bộ chia" or "không còn ổ điện cho bộ chia mạng"
+        return
+    elseif (S.netFails or 0) >= 3 then
+        S.netFails = 0
+        rest("switch", 300)
+        return
+    end
+    if not idle then
+        local box = U.parts(function(x) return x:GetAttribute("Kind") == "Box" and x:GetAttribute("Contains") == "NetSwitch" and x:GetAttribute("Open") ~= true end)[1]
+        if box then
+            Work.leave()
+            S.netting = true
+            S.netFails = (S.netFails or 0) + (Do.unbox(box, "NetSwitch") and 0 or 1)
+        elseif S.netBuy and os.clock() - S.netBuy < 240 then
+            S.netWhy, S.netting = "đã mua bộ chia mạng, đang chờ giao", true
+        elseif not ON.wireBuy or S.netBuy then
+            S.netWhy = "router sắp hết cổng, cần mua Network switch (60 đô) trong Shop"
+        else
+            local ok, code, text = Economy.CanBuy("NetSwitch", 1, U.shopCtx())
+            if ok then
+                ok, code, text = U.call("ShopIntent", "Buy", "NetSwitch", 1)
+            end
+            log("mua bo chia mang NetSwitch:", ok and "xong, doi giao" or U.why(code, text))
+            S.netWhy = ok and "đã mua bộ chia mạng, đang chờ giao" or "chưa mua được bộ chia mạng"
+            rest("switch", ok and 15 or 60)
+            if ok then
+                S.netBuy, S.netting = os.clock(), true
+            end
+        end
+        return
+    end
+    S.netting, S.netWhy, S.netBuy = true, "đang đặt bộ chia mạng", nil
+    local cases = Do.cases(true)
+    local done, port, count = Do.plant(idle, powers, 5.3, 1, "bo chia mang", function(at)
+        local near, wall, s = 1e9, false, 0
+        for _, p in ipairs(routers) do
+            near = math.min(near, (p - at).Magnitude)
+        end
+        if near > 21 then
+            return nil
+        end
+        for _, p in ipairs(powers) do
+            wall = wall or p.wall and (p.at - at).Magnitude <= 5.3
+        end
+        for _, c in ipairs(cases) do
+            s = s + ((c.model:GetPivot().Position - at).Magnitude <= 19 and 3 or 0)
+        end
+        return s - near * 0.5 + (wall and 8 or 0)        -- o tuong hon: khoi mat mot o cua bo chia dien
+    end)
+    if done then
+        log("bo chia mang da cam dien vao " .. port.host.Name)
+        S.netFails, S.netAt, S.leads, S.rest.wire = 0, os.clock(), {}, nil
+    else
+        S.netFails = (S.netFails or 0) + 1
+        S.netWhy = "chưa đặt được bộ chia mạng"
+        log("chua cam duoc bo chia mang, cho dat thu: " .. count)
+        rest("switch", 30)
+    end
+end
 -- NHA KHO: o DropA1-A4 la 208 V, may thuong phai cam qua bo chia DropSplitter (4 o, day rieng 12 stud, B_Cables:28).
 -- Dat bo chia cho nao day cua no toi o 208 V, va cang gan router, gan may cang tot. Het o thi mua them.
 function Do.split()
@@ -2060,27 +2265,9 @@ function Do.split()
         end
         return
     end
-    local model, H, r = one.model, Mod.Handling, U.hrp()
-    local home, back = model:GetPivot(), r and r.Position
-    local foot, body = r and H.Drop(back, 14, { model }), H.RootOf(model)
-    if not foot or not body then
-        return
-    end
     S.splitting, S.splitWhy, S.splitGot = true, "đang đặt bộ chia điện", true
-    Work.leave()
-    S.status = "đặt bộ chia điện"
-    local cases, floor, list = Do.cases(true), Do.floor(model) or foot.Position.Y, {}
-    local function drop(at)        -- o 208 V trong tam day cua bo chia, uu tien o gan nhat
-        local best, far
-        for _, p in ipairs(drops) do
-            local d = (p.at - at).Magnitude
-            if d <= 10.8 and (not best or d < far) then
-                best, far = p, d
-            end
-        end
-        return best
-    end
-    local function score(at)
+    local cases = Do.cases(true)
+    local done, port, count = Do.plant(one, drops, 10.8, 2, "bo chia dien", function(at)
         local s, near = 0, 1e9
         for _, p in ipairs(nets) do
             near = math.min(near, (p - at).Magnitude)
@@ -2091,53 +2278,7 @@ function Do.split()
             s = s + (d <= 19 and 10 or -math.min(20, d - 19))
         end
         return s
-    end
-    for _, p in ipairs(drops) do
-        for x = -10, 10, 2 do
-            for z = -10, 10, 2 do
-                local at = Vector3.new(p.at.X + x, floor, p.at.Z + z)
-                if drop(at) == p then
-                    table.insert(list, { at = at, score = score(at) })
-                end
-            end
-        end
-    end
-    table.sort(list, function(a, b) return a.score > b.score end)
-    local placed = drop(home.Position) and (not list[1] or score(home.Position) >= list[1].score - 12)
-    if not placed and list[1] and Do.uncover(model) then
-        log(string.format("bo chia dien: be tu (%.0f,%.0f,%.0f) toi gan (%.0f,%.0f,%.0f)", home.Position.X, home.Position.Y, home.Position.Z, list[1].at.X, floor, list[1].at.Z))
-        Do.go(home.Position)
-        if Do.part("nhac bo chia dien", home.Position, "Take", model:GetAttribute("Uid")) then
-            local wide = math.max(body.Size.X, body.Size.Z) + 2.4      -- chua cho cam quanh bo chia
-            local function test(at)
-                return drop(Vector3.new(at.X, floor, at.Z)) ~= nil and H.Clear(CFrame.new(Vector3.new(at.X, floor + 1.3, at.Z)), Vector3.new(wide, 1.6, wide), { model }) == true
-            end
-            local tried = {}
-            for _, e in ipairs(list) do
-                if #tried == 3 then
-                    wide = math.max(body.Size.X, body.Size.Z) + 0.4        -- chat qua thi bot khoang trong quanh bo chia
-                end
-                local fresh = #tried < 6 and not placed
-                for _, t in ipairs(tried) do
-                    fresh = fresh and (t - e.at).Magnitude > 3.9
-                end
-                if fresh then
-                    table.insert(tried, e.at)
-                    placed = Do.place(model, e.at, test)
-                end
-            end
-            if not placed then
-                Do.go(home.Position)
-                Do.part("tra bo chia ve cho cu", home.Position, "PutDown", model:GetAttribute("Uid"), home)
-            end
-        end
-    end
-    local at = model:GetPivot().Position
-    local port, done = placed and drop(at), false
-    if port then
-        done = Do.cord({ key = "splitCord", type = "Power208", source = { one.plug, port }, toward = at })
-    end
-    U.tele(back)
+    end)
     if done then
         log("bo chia dien da cam vao " .. port.host.Name)
         S.splitFails, S.splitWhy, S.splitting, S.wantDrop, S.leads, S.rest.wire, S.rest.build = 0, nil, false, false, {}, nil, nil
@@ -2150,7 +2291,7 @@ function Do.split()
     else
         S.splitFails = (S.splitFails or 0) + 1
         S.splitWhy = "chưa đặt được bộ chia điện gần ổ 208 V"
-        log("chua cam duoc bo chia dien, so o 208 V trong: " .. #drops .. ", cho dat thu: " .. #list)
+        log("chua cam duoc bo chia dien, so o 208 V trong: " .. #drops .. ", cho dat thu: " .. count)
         rest("split", 30)
     end
 end
@@ -2217,9 +2358,10 @@ function Do.rowPlan()
     for _, h in ipairs(net.list) do
         local id = Do.SOURCE[h:GetAttribute("HostKind")] and Do.hostCircuit(net, h)
         for _, p in ipairs(Do.SOURCE[h:GetAttribute("HostKind")] and Do.ports(h) or {}) do
-            local used = p.plug and net.plugs[p.plug]      -- o dang nuoi may thi van tinh; o nuoi quat, thiet bi thi khong
-            local fixed = used and used.Parent and used.Parent:GetAttribute("Fixed") == true
-            if p.role == "Source" and not fixed and (p.type == "Net" or p.type == "Power" and id and not net.dead[id]) then
+            local used = p.plug and net.plugs[p.plug]      -- o dang nuoi may thi van tinh; o nuoi quat, thiet bi, bo chia mang thi khong
+            local far = used and Do.hostOf(net, Do.other(used))
+            local fixed = used and used.Parent and used.Parent:GetAttribute("Fixed") == true or far and far:GetAttribute("HostKind") == "NetSwitch"
+            if p.role == "Source" and not fixed and (p.type == "Net" and Do.netLive(net, h) or p.type == "Power" and id and not net.dead[id]) then
                 table.insert(p.type == "Net" and nets or powers, { at = p.at, id = id })
             end
         end
@@ -2430,7 +2572,7 @@ function Do.row()
     end
     rest("row", 10)
     local phase = U.attr("TrainPhase")
-    local busy = S.build or S.waitCard or S.splitting or S.held or (U.attr("Glitch") or "") ~= "" or phase == "Test" or phase == "Stretch"
+    local busy = S.build or S.waitCard or S.splitting or S.netting or S.held or (U.attr("Glitch") or "") ~= "" or phase == "Test" or phase == "Stretch"
     local undo, off, dead = S.rowUndo, 0, 0
     for _, c in ipairs(Do.cases()) do
         if not c.on and Do.boots(c.machine) then
@@ -2672,12 +2814,13 @@ function Do.build()
     end)
 end
 
--- Luat ban lay tu SellList cua game; hub loc them: khong ban vo may, khong ban do con trong thung,
--- khong ban card manh hon card yeu nhat dang lap, khong ban card con khe trong de lap.
+-- BAN DO DU. Luat ban lay tu SellList cua game (do khoa, do dang lap tu bi loai), hub loc them: khong ban vo may, do gioi han (Exclusive),
+-- card cho tu rack; giu lai du mon tot nhat de rap mot dan nua. Card do hoa: chi ban loai yeu hon nua card manh nhat dang lap.
+Do.KEEP = { Cpu = 1, Cooler = 1, Storage = 1, Motherboard = 1, Psu = 2, Ram = 4, Fan = 2, Gpu = 0 }
 local SNAP = { "Owner", "Uid", "PartId", "Kind", "State", "Running", "Machine", "Bay", "Rail", "Contains", "Open", "Flat", "On", "Intent", "Sells",
     "Cable", "End", "Port", "Mounted", "Cords", "Count", "Content", "Look", "Locked", "LockedIn" }
 function Do.sellList()
-    local snaps, byUid, filled, weakest = {}, {}, {}, nil
+    local snaps, byUid, filled, top = {}, {}, {}, 0
     for _, m in ipairs(U.parts()) do
         local s = {}
         for _, k in ipairs(SNAP) do
@@ -2687,8 +2830,8 @@ function Do.sellList()
             filled[s.Machine] = true
         end
         local part = s.State == "Seated" and type(s.PartId) == "string" and Machine.Part(s.PartId)
-        if part and part.Kind == "Gpu" then
-            weakest = math.min(weakest or math.huge, tonumber(part.Compute) or 0)
+        if part and part.Kind == "Gpu" and not part.Exclusive and not part.Form then
+            top = math.max(top, tonumber(part.Compute) or 0)
         end
         byUid[s.Uid] = s
         table.insert(snaps, s)
@@ -2702,28 +2845,34 @@ function Do.sellList()
         Price = function(id) return Economy.SellPrice(id) end,
         Place = function() return 1, 1 end,
     }).Rows
-    local uids, total, cases = {}, 0, Do.cases()
-    local function fits(id)
-        for _, c in ipairs(cases) do
-            if Machine.FindSocket(c.machine, id) then
-                return true
-            end
-        end
-        return false
-    end
+    local groups = {}
     for _, row in ipairs(rows) do
         local part = Machine.Part(row.Id)
-        local strong = part.Kind == "Gpu" and (not weakest or (tonumber(part.Compute) or 0) > weakest)
-        if part.Kind == Cfg.sellKind and not strong and row.Each > 0 and not (part.Kind == "Gpu" and fits(row.Id)) then
+        local weak = part.Kind ~= "Gpu" or (tonumber(part.Compute) or 0) < top * 0.5
+        if Do.KEEP[part.Kind] and weak and not part.Exclusive and row.Each > 0 and not (part.Kind == "Gpu" and part.Form) then
+            local key = part.Kind .. (part.Kind == "Motherboard" and tostring(part.Form) or "")
+            groups[key] = groups[key] or { keep = Do.KEEP[part.Kind] }
             for _, uid in ipairs(row.Ready) do
-                if byUid[uid].Kind ~= "Box" and #uids < 100 then
-                    table.insert(uids, uid)
-                    total = total + row.Each
-                end
+                local s = byUid[uid]
+                table.insert(groups[key], { uid = uid, n = s.Kind == "Box" and math.max(1, tonumber(s.Count) or 1) or 1, each = row.Each,
+                    rank = tonumber(part.RamGB or part.CapacityWatts or part.Price) or 0 })
             end
         end
     end
-    return uids, total
+    local uids, total, count = {}, 0, 0
+    for _, g in pairs(groups) do
+        table.sort(g, function(a, b) return a.rank > b.rank end)
+        local kept = 0
+        for _, e in ipairs(g) do
+            if kept < g.keep then
+                kept = kept + e.n
+            elseif #uids < 100 then
+                table.insert(uids, e.uid)
+                total, count = total + e.each * e.n, count + e.n
+            end
+        end
+    end
+    return uids, total, count
 end
 function Do.sell()
     local uids, total = Do.sellList()
@@ -2740,7 +2889,7 @@ function Do.sell()
         end
     end
     S.sold = S.sold + n
-    log("ban " .. Cfg.sellKind .. " roi:", ok and n .. "/" .. #uids .. " mon, +" .. U.money(got) or U.why(r, text))
+    log("ban do du:", ok and n .. "/" .. #uids .. " mon, +" .. U.money(got) or U.why(r, text))
     local no = type(r) == "table" and type(r.Refused) == "table" and r.Refused[1]
     if type(no) == "table" then
         log("ban khong duoc:", U.why(no.Code, no.Text))
@@ -2921,7 +3070,7 @@ every("viec", 0.5, function()
     end
     S.status = not ON.farm and "chỉ ráp máy (FARM đang tắt)" or Work.inside() and "trong xưởng Santa" or "đang theo dõi"
     -- Nguoi dung bat rieng "Tu rap may moi" thi van phai chay duoc: chi lam cac viec cua may, khong huan luyen hay vao xuong.
-    for _, name in ipairs(not ON.farm and { "tidy", "breakers", "wire", "split", "gather", "power", "door", "build", "row" } or { "glitch", "tidy", "breakers", "wire", "split", "gather", "power", "door", "train", "deals", "build", "upgrade", "row", "boxes", "autoJob", "santa", "move" }) do
+    for _, name in ipairs(not ON.farm and { "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "build", "row" } or { "glitch", "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "train", "deals", "build", "upgrade", "row", "boxes", "autoJob", "santa", "move" }) do
         local ok, err = pcall(Do[name])
         if not ok and S["err" .. name] ~= tostring(err) then
             S["err" .. name] = tostring(err)
@@ -3435,7 +3584,7 @@ section("Farm", function()
     local p = tabs.farm:AddLeftGroupbox("Điện và máy", "zap")
     label(p, "wire")
     toggle(p, "BAIWire", "Tự cắm dây điện, dây mạng", "wire", "Cắm máy đang hở dây vào ổ điện và router trong tầm dây.")
-    toggle(p, "BAIWireBuy", "Tự mua dây khi thiếu", "wireBuy", "Dây giá 6 đến 18 đô. Ở nhà kho, hết ổ điện thì mua thêm bộ chia 1.200 đô.")
+    toggle(p, "BAIWireBuy", "Tự mua dây khi thiếu", "wireBuy", "Dây giá 6 đến 18 đô. Ở nhà kho, hết ổ điện thì mua thêm bộ chia 1.200 đô, hết cổng mạng thì mua bộ chia mạng 60 đô.")
     toggle(p, "BAIDoor", "Tự mở cửa khi nóng", "door", "Mở cửa ban công hoặc cửa garage để máy không bị chậm vì nóng.")
     toggle(p, "BAIPower", "Tự bật máy đang tắt", "power", "Máy bạn cố ý tắt cũng bị bật lại.")
     toggle(p, "BAIRow", "Tự xếp máy thẳng hàng", "row", "Cần bật FARM hoặc Tự ráp máy mới. Chỉ xếp khi mọi máy đang chạy. Máy bị bê tắt khoảng một phút rồi hub cắm lại; nếu dây không tới thì hub trả máy về chỗ cũ.")
@@ -3499,12 +3648,9 @@ section("Shop", function()
     button(g, "Mua", Do.buy)
     label(g, "buy")
 
-    local s = tabs.shop:AddLeftGroupbox("Bán linh kiện rời", "scale")
-    local KINDS = { { "Card đồ họa", "Gpu" }, { "CPU", "Cpu" }, { "Tản nhiệt CPU", "Cooler" }, { "Bo mạch", "Motherboard" }, { "RAM", "Ram" },
-        { "Ổ cứng", "Storage" }, { "Nguồn", "Psu" }, { "Quạt", "Fan" } }
-    dropdown(s, "BAISellKind", "Loại", "sellKind", KINDS)
+    local s = tabs.shop:AddLeftGroupbox("Bán linh kiện dư", "scale")
     label(s, "sell")
-    toggle(s, "BAISell", "Tự bán loại này", "sell", "CẨN THẬN: bán là mất đồ. Cần bật FARM, bán mỗi phút một lần. Chỉ bán món nằm rời; không bán món đã khóa, vỏ máy, hay card mạnh hơn card đang lắp.")
+    toggle(s, "BAISellAll", "Tự bán linh kiện dư", "sell", "CẨN THẬN: bán là mất đồ. Cần bật FARM, bán mỗi phút một lần, cả món còn trong thùng. Bán card yếu và mọi linh kiện thừa. Giữ lại: đồ giới hạn, đồ đã khóa, vỏ máy, card ngang loại đang dùng, và đủ món tốt nhất để ráp thêm một dàn.")
 
     local u = tabs.shop:AddRightGroupbox("Nâng máy (thử nghiệm)", "cpu")
     label(u, "up")
@@ -3605,8 +3751,8 @@ every("menu", 0.5, function()
     end
     if ready("sellText") then
         rest("sellText", 3)
-        local uids, total = Do.sellList()
-        S.sellText = #uids == 0 and paint("dim", "Không có món nào nằm rời") or string.format("%d món, được %s", #uids, paint("money", "$" .. U.money(total)))
+        local uids, total, count = Do.sellList()
+        S.sellText = #uids == 0 and paint("dim", "Không có món nào dư") or string.format("Đang dư %d món, bán được %s", count, paint("money", "$" .. U.money(total)))
     end
     text.sell = S.sellText
     local list, busy = Do.jobs()
