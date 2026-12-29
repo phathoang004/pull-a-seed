@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.7"
+local VERSION = "0.7.1"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -1631,7 +1631,7 @@ function Do.assemble(base, board, gpu, count, stock, byKind, price)
 end
 -- Cong mang trong va o dien con du suc cho draw W, tinh ca mach dang tat thi bo.
 function Do.spots(draw)
-    local net, nets, powers, most = Do.net(), {}, {}, 0
+    local net, nets, powers, most, all = Do.net(), {}, {}, 0, {}
     for _, h in ipairs(net.list) do
         local kind = h:GetAttribute("HostKind")
         if Do.SOURCE[kind] then
@@ -1642,12 +1642,19 @@ function Do.spots(draw)
                     if p.type == "Net" then
                         table.insert(nets, p)
                     elseif p.type == "Power" then
-                        most = math.max(most, room)
+                        table.insert(all, { at = p.at, room = room })
                         if room >= draw and room > 0 then
                             table.insert(powers, p)
                         end
                     end
                 end
+            end
+        end
+    end
+    for _, p in ipairs(all) do      -- o xa router qua thi day cua mot may khong noi duoc ca hai: khong tinh la con dien
+        for _, n in ipairs(nets) do
+            if p.room > most and (p.at - n.at).Magnitude < 38 then
+                most = p.room
             end
         end
     end
@@ -1670,7 +1677,12 @@ function Do.buildPlan()
         return nil, "router hết cổng mạng"
     end
     local watts = math.min(room, shed * 0.95 - load)
-    S.wantDrop = room < 150 and shed * 0.95 - load >= 300        -- nha kho: them bo chia dien thi rap tiep duoc
+    -- Nha kho: con it dien thi dat them bo chia truoc, dan lon loi hon dan be ti. Nha khac khong co o 208 V: sau 20 giay cu tinh tiep.
+    S.wantDrop = room < 1300 and shed * 0.95 - load >= 1300
+    S.dropSince = S.wantDrop and (S.dropSince or os.clock()) or nil
+    if S.wantDrop and (S.splitting or os.clock() - S.dropSince < 20) then
+        return nil, S.splitWhy or "đang tìm chỗ đặt thêm bộ chia điện"
+    end
     if watts < 150 then
         return nil, room < 150 and "mạch điện đã đầy" or "phòng quá nóng, không thêm máy được"
     end
@@ -2613,6 +2625,7 @@ function Do.build()
         case = { model = model, uid = b.uid }
     end
     if fresh and not Do.settleCase(case.model, b.plan.draw) then
+        S.wantDrop = true
         return fail("không đặt được vỏ máy gần router và ổ điện")
     end
     for _, e in ipairs(todo) do
