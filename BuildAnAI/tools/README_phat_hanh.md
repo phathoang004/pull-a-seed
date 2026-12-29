@@ -1,9 +1,9 @@
-# ZoneHub - Build an AI (bản thử nghiệm 0.2.1)
+# ZoneHub - Build an AI (bản thử nghiệm 0.3)
 
 Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
 
 > **Lưu ý:** dùng script là trái luật Roblox, tài khoản có thể bị khóa. Nên dùng acc phụ.
-> Bản 0.2 đã chạy thử vài phút trong game. Riêng phần nâng card chưa thử trong game thật.
+> Phần cắm dây và nâng máy còn mới, chưa thử trong game thật.
 
 ## Cách chạy
 
@@ -22,6 +22,7 @@ Bấm nút tròn trên đỉnh màn hình hoặc phím Ctrl phải để ẩn/hi
 
 - Huấn luyện đời AI kế tiếp, bật lại cầu dao khi có sự cố lúc thi.
 - Bật lại máy đang tắt và cầu dao bị nhảy.
+- Cắm dây điện, dây mạng còn hở vào ổ điện và router trong tầm dây.
 - Ký hợp đồng có lời và nhận tiền khi xong.
 - Vào xưởng Santa mua máy, nâng máy, trả lời thư, rung chuông, rồi về nhà.
 
@@ -32,15 +33,15 @@ Thùng quà hằng ngày, Frost Pass và chống AFK chạy cả khi FARM tắt.
 | Chức năng | Ở tab | Lưu ý |
 |---|---|---|
 | Mua đồ của Santa | Event | Dùng tiền của công ty |
-| Tự nâng card (thử nghiệm) | Shop | Tốn tiền: mua từng card một rồi lắp thay card yếu nhất |
+| Tự nâng máy (thử nghiệm) | Shop | Tốn tiền: mua từng món card, RAM, nguồn rồi lắp vào máy đang có |
 | Tự gọi thợ điện | Shop | Tốn tiền |
 | Tự bán linh kiện rời | Shop | Bán là mất đồ |
 | Tự mở thùng, gấp thùng | Farm | Đồ trong thùng nằm ra sàn |
 
 ## Chưa làm được
 
-- Dây điện bị lỏng lúc thi: script chỉ đưa bạn tới nơi, bạn tự cắm lại.
-- Ráp máy mới, thay RAM, thay nguồn và nối dây: bạn tự làm.
+- Dây điện bị lỏng lúc thi: script thử cắm lại, không được thì đưa bạn tới nơi.
+- Ráp máy mới từ đầu: bạn tự làm.
 
 ## Báo lỗi
 
