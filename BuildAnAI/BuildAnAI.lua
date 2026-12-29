@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.16"
+local VERSION = "0.17"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -561,7 +561,7 @@ end
 -- thi dung lai cho ca suc may di phuc vu khach.
 function Do.hold(tr)
     local c = U.num("SiteCompute")
-    S.trainHold = nil
+    S.trainHold, S.trainHome = nil, nil
     if not ON.cash or c <= 0 then
         return false
     end
@@ -575,6 +575,17 @@ function Do.hold(tr)
     if (go.SecondsLeft or 0) <= 3600 then
         return false
     elseif (S.build or S.saving or S.upSaving or S.needPower and S.splitWhy) and stop.IncomePerMinute > go.IncomePerMinute * 1.3 then
+        return true
+    end
+    -- Dang gom tien mua Hall 9 va con khong qua 2 gio: don ca suc may ra tien, sang nha moi may manh hon nhieu thi huan luyen cung nhanh hon.
+    -- Do 30/12: huan luyen 553K/phut, tam dung 1,32M/phut. Tu 50.000 TF (gap doi tran Gen 5) thi go = stop, huan luyen mien phi nen lai chay.
+    local tier, price = nil, nil
+    if ON.move then
+        tier, price = Do.nextHome()
+    end
+    local short = tier == "BigWarehouse" and price and price + 25e6 - U.purse() or 0
+    if short > 0 and stop.IncomePerMinute > go.IncomePerMinute * 1.05 and short / stop.IncomePerMinute <= 120 then
+        S.trainHome = true
         return true
     end
     -- Hoa von: tien mat di trong ca dot / tien them moi phut khi xong doi moi. Do 30/12: Gen 6 o 22.761 TF mat 9 gio, phai hon 30 gio moi hoa.
@@ -604,7 +615,7 @@ function Do.train()
         local hold = Do.hold(tr)
         if hold ~= (tr.Run.Paused == true) then
             local ok, code, text = U.call("TrainingIntent", "PauseRun", hold)
-            log(hold and (S.trainHold and string.format("tam dung huan luyen, phai %.0f gio moi hoa von:", S.trainHold) or "tam dung huan luyen de gom tien mua may:") or "chay tiep huan luyen:", ok and "xong" or U.why(code, text))
+            log(hold and (S.trainHold and string.format("tam dung huan luyen, phai %.0f gio moi hoa von:", S.trainHold) or S.trainHome and "tam dung huan luyen de gom tien mua Hall 9:" or "tam dung huan luyen de gom tien mua may:") or "chay tiep huan luyen:", ok and "xong" or U.why(code, text))
             rest("train", 60)
         end
         return
@@ -5482,7 +5493,7 @@ every("menu", 0.5, function()
     if tr.Run.Active then
         local left = Training.Rates(tr, { Compute = U.num("SiteCompute") }).SecondsLeft
         text.train = string.format("Gen %d: %s  •  %s", tr.Run.Gen or tr.Gen + 1, paint("info", string.format("%.0f%%", 100 * tr.Run.Done / math.max(tr.Run.Size, 1e-9))),
-            tr.Run.Paused and (S.trainHold and string.format("tạm dừng, %.0f giờ mới hòa vốn", S.trainHold) or "tạm dừng") or left and "còn " .. U.clock(left) or PHASE[U.attr("TrainPhase")] or "chờ máy")
+            tr.Run.Paused and (S.trainHold and string.format("tạm dừng, %.0f giờ mới hòa vốn", S.trainHold) or S.trainHome and "tạm dừng, đang gom tiền mua Hall 9" or "tạm dừng") or left and "còn " .. U.clock(left) or PHASE[U.attr("TrainPhase")] or "chờ máy")
     else
         text.train = "Huấn luyện: " .. (S.trainWait and paint("bad", S.trainWait) or paint("dim", "chưa chạy"))
     end
