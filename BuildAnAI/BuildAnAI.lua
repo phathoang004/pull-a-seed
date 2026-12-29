@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.18"
+local VERSION = "0.19"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -2339,15 +2339,13 @@ function Do.bays(net, house, liquid, skip)      -- cac o con trong, co dien (Hal
 end
 -- Vong nuoc da gan xong ma khong thay voi nao mo: hub hieu sai cach dau nuoc, dung tieu them, quay ve tu thuong.
 function Do.dry(net)
-    if not string.find(tostring(U.attr("ContractorOwned")), "Loop1") then
-        return false
+    -- Do 30/12 02:27: ContractorOwned co Loop1 ngay luc dat tho, voi thi 3 phut sau moi mo. Tho con lam thi chua ket luan.
+    local wait = not string.find(tostring(U.attr("ContractorOwned")), "Loop1") or (U.attr("ContractorJob") or "") ~= ""
+    for _, h in ipairs(wait and {} or net.list) do
+        wait = wait or h:GetAttribute("HostKind") == "CoolantTap" and h:GetAttribute("Wired") ~= false
     end
-    for _, h in ipairs(net.list) do
-        if h:GetAttribute("HostKind") == "CoolantTap" and h:GetAttribute("Wired") ~= false then
-            return false
-        end
-    end
-    return true
+    S.dryAt = not wait and (S.dryAt or os.clock()) or nil
+    return not wait and os.clock() - S.dryAt > 120
 end
 function Do.bay(net, rack, liquid)
     local ok, lot = pcall(function() return Mod.LotAccess.LotFor(rack) end)
@@ -4371,6 +4369,21 @@ function Do.rank()
     table.sort(list, function(a, b) return a.tf > b.tf end)
     return list, total, off, lost
 end
+-- Treo may nhieu ngay: cac gioi han "thu toi da N lan" (cau dao, mua day, nhuong cong, rap may...) dem theo phien, dung tran la dung han.
+-- Moi gio dem lai tu dau. Chi lam khi khong co viec do dang.
+function Do.renew()
+    S.renewAt = S.renewAt or os.clock()
+    if os.clock() - S.renewAt < 3600 or S.build or S.held or S.rowUndo or S.waitCard or S.splitting then
+        return
+    end
+    S.renewAt = os.clock()
+    S.tries, S.leads, S.badPort, S.upFail = {}, {}, nil, nil
+    S.portTries, S.retireFails, S.stops, S.readyFails, S.readyOff = 0, 0, 0, 0, nil
+    if S.buildStop then
+        log("mot gio da qua, thu rap may lai: " .. tostring(S.buildStop))
+        S.buildStop, S.stopTill = nil, nil
+    end
+end
 function Do.nextHome()
     local tier = Mod.Moving.Next(U.tier())
     return tier, tier and Mod.Moving.Price(tier)
@@ -4861,7 +4874,7 @@ every("viec", 0.5, function()
     end
     S.status = not ON.farm and "chỉ ráp máy (FARM đang tắt)" or Work.inside() and "trong xưởng Santa" or "đang theo dõi"
     -- Nguoi dung bat rieng "Tu rap may moi" thi van phai chay duoc: chi lam cac viec cua may, khong huan luyen hay vao xuong.
-    for _, name in ipairs(not ON.farm and { "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "clean", "cool", "retire", "build", "rack", "row" } or { "glitch", "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "train", "deals", "clean", "cool", "retire", "build", "rack", "quest", "upgrade", "row", "boxes", "autoJob", "santa", "move" }) do
+    for _, name in ipairs(not ON.farm and { "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "clean", "cool", "retire", "build", "rack", "row" } or { "glitch", "renew", "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "train", "deals", "clean", "cool", "retire", "build", "rack", "quest", "upgrade", "row", "boxes", "autoJob", "santa", "move" }) do
         local ok, err = pcall(Do[name])
         if not ok and S["err" .. name] ~= tostring(err) then
             S["err" .. name] = tostring(err)
@@ -4902,6 +4915,84 @@ every("so lieu", 60, function()
             U.cash(), U.num("IncomePerMin"), U.num("BillPerMin"), tostring(tr.Gen), tostring(tr.Grade),
             tr.Run.Active and string.format("%.0f%%", 100 * tr.Run.Done / math.max(tr.Run.Size, 1e-9)) or "-", U.num("SiteCompute"), U.tier(), S.heatText or "-", S.deals, S.fixed,
             v and v.Cheer or 0, v and v.Rate or 0, Mod.WorkCtl and Mod.WorkCtl.State() or "-", S.status .. " | " .. tostring(S.build and "đang ráp" or S.buildStop or S.buildWhy or "-") .. " | " .. tostring(S.retireText or "-")))
+    end
+end)
+
+---------------------------------------------------------------------
+-- 6b. TREO MAY: nho nut BAT FARM, roi mang thi vao lai va chay tiep
+---------------------------------------------------------------------
+local Stay = { file = "ZoneHub_BAI_farm.txt", tries = 0, at = 0 }
+function Stay.read()
+    local ok, text = pcall(function() return isfile(Stay.file) and readfile(Stay.file) end)
+    return ok and text == "1"
+end
+function Stay.write(on)
+    if Stay.ready then      -- luc menu dang dung thi callback cua nut khong phai y nguoi dung
+        pcall(function() writefile(Stay.file, on and "1" or "0") end)
+        if on then
+            Stay.queue()
+        end
+    end
+end
+-- Doan nay chay o server moi. Chi nap hub khi dung game va nut FARM van dang bat trong file.
+Stay.loader = [[
+if not game:IsLoaded() then game.Loaded:Wait() end
+local ok, on = pcall(function() return game.PlaceId == ]] .. string.format("%.0f", game.PlaceId) .. [[ and isfile("ZoneHub_BAI_farm.txt") and readfile("ZoneHub_BAI_farm.txt") == "1" end)
+if ok and on then
+    local env = getgenv()
+    for _ = 1, 40 do
+        if env.BAIH and env.BAIH.api then break end
+        local got, body = pcall(function() return game:HttpGet("https://raw.githubusercontent.com/phathoang004/pull-a-seed/main/BuildAnAI/BuildAnAI.lua") end)
+        local run = got and loadstring(body)
+        if run then pcall(run) end
+        task.wait(15)
+    end
+end
+]]
+function Stay.queue()
+    if genv.ZH_BAI_QUEUED then
+        return
+    end
+    genv.ZH_BAI_QUEUED = pcall(function() (queue_on_teleport or queueonteleport)(Stay.loader) end) or nil
+    if not genv.ZH_BAI_QUEUED then
+        log("executor khong co queue_on_teleport: vao lai game thi phai tu chay hub")
+    end
+end
+-- Chi vao lai khi rot mang, dung yen, hoac server dong. Bi game duoi, bi cam hay mo tai khoan o may khac thi dung yen.
+Stay.OK = { "Idle", "ConnectionLost", "Timeout", "Packet", "Raknet", "Transport", "Maintenance", "Shutdown", "ServerEmpty", "Playerless" }
+function Stay.may(name)
+    for _, word in ipairs(string.find(name, "Attestation") and {} or Stay.OK) do
+        if string.find(name, word) then
+            return true
+        end
+    end
+    return false
+end
+every("van", 5, function()
+    if not Pick.farm then
+        return
+    end
+    regain()
+    local ok, code = pcall(function() return game:GetService("GuiService"):GetErrorCode().Name end)
+    if not ok or code == "OK" then
+        return
+    end
+    if not Stay.may(code) then
+        if Stay.last ~= code then
+            Stay.last = code
+            log("mat ket noi (" .. code .. "): khong tu vao lai")
+        end
+        return
+    end
+    if Stay.at == 0 then
+        Stay.at = os.clock() + 10
+        log("mat ket noi (" .. code .. "), 10 giay nua vao lai")
+    elseif os.clock() >= Stay.at then
+        Stay.tries = Stay.tries + 1
+        Stay.at = os.clock() + math.min(300, 30 * 2 ^ (Stay.tries - 1))
+        log("vao lai game, lan " .. Stay.tries)
+        Stay.queue()
+        pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, LP) end)
     end
 end)
 
@@ -5014,6 +5105,10 @@ end
 if not okLib then
     genv[READY_KEY] = true
     warn("[BuildAnAI] " .. tostring(Library))
+    if Stay.read() then     -- khong co menu thi van farm tiep nhu lan truoc
+        ON.farm = true
+        Stay.queue()
+    end
     warn("[BuildAnAI] Hub van chay. Bat bang getgenv().BAIH.ON.farm = true")
     return
 end
@@ -5277,6 +5372,9 @@ local function toggle(box, id, text, key, tip)
         Text = text, Default = ON[key] == true, Tooltip = tip,
         Callback = function(v)
             ON[key] = v
+            if key == "farm" then
+                Stay.write(v)
+            end
         end,
     })
 end
@@ -5346,7 +5444,7 @@ section("Tong quan", function()
     label(g, "train")
     label(g, "deal")
     g:AddDivider("Chế độ")
-    toggle(g, "BAIFarm", "BẬT FARM", "farm", "Chỉ cần bật nút này. Hub tự mua linh kiện, ráp, nâng, thay máy yếu, cắm dây, huấn luyện, làm hợp đồng, nhiệm vụ, xưởng Santa. Hub có BÁN máy yếu và linh kiện dư; không muốn thì tắt Tự tối ưu tất cả ở tab Farm.")
+    toggle(g, "BAIFarm", "BẬT FARM", "farm", "Bật một lần là đủ: lần sau chạy hub nó tự bật lại, rớt mạng thì tự vào lại game và farm tiếp. Hub tự mua linh kiện, ráp, nâng, thay máy yếu, cắm dây, huấn luyện, làm hợp đồng, nhiệm vụ, xưởng Santa. Hub có BÁN máy yếu và linh kiện dư; không muốn thì tắt Tự tối ưu tất cả ở tab Farm.")
     label(g, "all")
     label(g, "build")
 
@@ -5512,7 +5610,10 @@ section("Tien ich", function()
     toggle(m, "BAIAfk", "Chống AFK", "antiAfk")
     regain()
     m:AddLabel("Ẩn / hiện menu: Ctrl phải")
-    m:AddButton({ Text = "Tắt hub", Func = function() HUB.unload() end })
+    m:AddButton({ Text = "Tắt hub", Func = function()
+        Stay.write(false)
+        HUB.unload()
+    end })
     local l = tabs.misc:AddLeftGroupbox("Nhật ký", "scroll-text")
     label(l, "log")
 end)
@@ -5636,9 +5737,15 @@ section("Settings", function()
     end
 end)
 section("nap cau hinh", function() SaveManager:LoadAutoloadConfig() end)
+Stay.ready = true
+local resumed = Stay.read()
+if resumed then
+    section("farm tiep", function() Library.Toggles.BAIFarm:SetValue(true) end)
+    log("nut FARM dang duoc nho, farm tiep")
+end
 task.defer(function() genv[READY_KEY] = true end)
 
 regain()
 pcall(function()
-    Library:Notify({ Title = "ZoneHub", Description = GAME_TITLE .. " đã tải xong! Gạt BẬT FARM để bắt đầu.", Time = 6 })
+    Library:Notify({ Title = "ZoneHub", Description = GAME_TITLE .. (resumed and " đã tải xong, đang farm tiếp." or " đã tải xong! Gạt BẬT FARM một lần, từ đó hub tự chạy."), Time = 6 })
 end)
