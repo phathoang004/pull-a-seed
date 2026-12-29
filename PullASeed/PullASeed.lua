@@ -7,7 +7,7 @@
 --
 -- Vong lap chinh (muc 6) la MOT luong duy nhat lam lan luot moi viec, de hai viec khong giat nhan vat.
 
-local VERSION = "1.6.1"
+local VERSION = "1.7"
 
 ---------------------------------------------------------------------
 -- 0. GENERATION GUARD -- chiu duoc inject lai nhieu lan
@@ -1786,20 +1786,23 @@ log(string.format("v%s | %s xu | ho %s | o vuon %s", VERSION, U.money(U.coins())
     tostring(State.Data.holesUnlocked), tostring(State.Data.bedsUnlocked)))
 
 ---------------------------------------------------------------------
--- 9. UI (Obsidian -- khong can key). Chu hien tren menu co dau, comment thi khong.
+-- 9. UI (ZoneHubUI, ban rut gon cua Obsidian -- khong can key). Chu hien tren menu co dau, comment thi khong.
 ---------------------------------------------------------------------
--- Ghim dung ban 18/12/2026 da thu, de Obsidian doi ma thi menu khong hong theo. Library van tu tai icon tu nhanh main.
-local REPO = "https://raw.githubusercontent.com/deividcomsono/Obsidian/94394938c3130a10dd5932dcf0e261224efc6cd6/"
--- Mang chap chon hoac tra ve trang loi HTML thi thu lai, toi da 5 lan. Tra ve: thu vien, hoac nil va ly do.
-local function loadLib(name)
+-- Ghim theo commit de nguoi khac doi ma thi menu khong hong theo. ZoneHubUI hong thi lui ve Obsidian goc (cung API).
+local SOURCES = {
+    { "https://raw.githubusercontent.com/int7247/ZoneHubUI/f8f7050d9aeb28aeb216dec253650ae5cc8df873/", "ZoneHubUI.lua", "SaveManager.lua" },
+    { "https://raw.githubusercontent.com/deividcomsono/Obsidian/94394938c3130a10dd5932dcf0e261224efc6cd6/", "Library.lua", "addons/SaveManager.lua" },
+}
+-- Mang chap chon hoac tra ve trang loi HTML thi thu lai, toi da 3 lan. Tra ve: thu vien, hoac nil va ly do.
+local function loadLib(url)
     local why = nil
-    for try = 1, 5 do
+    for try = 1, 3 do
         regain()
-        local ok, body = pcall(function() return game:HttpGet(REPO .. name) end)
-        if not ok or type(body) ~= "string" then
+        local ok, body = pcall(function() return game:HttpGet(url) end)
+        local head = ok and type(body) == "string" and string.lower(string.sub(body, 1, 200)) or nil
+        if not head then
             why = tostring(body)
-        elseif string.find(string.lower(string.sub(body, 1, 200)), "<!doctype", 1, true)
-            or string.find(string.lower(string.sub(body, 1, 200)), "<html", 1, true) then
+        elseif string.find(head, "<!doctype", 1, true) or string.find(head, "<html", 1, true) then
             why = "may chu tra ve trang loi"
         else
             local fn, bad = loadstring(body)
@@ -1813,31 +1816,37 @@ local function loadLib(name)
                 why = tostring(bad)
             end
         end
-        if try < 5 then
+        if try < 3 then
             task.wait(try)
         end
     end
     return nil, why
 end
-local Library, libErr = loadLib("Library.lua")
-if not alive() then
-    return      -- trong luc cho mang, nguoi dung da chay ban khac
+local Library, source, libErr = nil, nil, nil
+for _, src in ipairs(SOURCES) do
+    Library, libErr = loadLib(src[1] .. src[2])
+    if not alive() then
+        return      -- trong luc cho mang, nguoi dung da chay ban khac
+    end
+    if Library then
+        source = src
+        break
+    end
+    warn("[PullASeed] Khong tai duoc menu " .. src[2] .. ": " .. tostring(libErr))
 end
 if not Library then
-    warn("[PullASeed] Khong tai duoc Obsidian: " .. tostring(libErr))
     warn("[PullASeed] Hub van chay. Bat bang getgenv().PASH.ON.farm = true")
     return
 end
 
--- Bang mau theo NEW_GAME_PLAYBOOK (ZoneHubUI): nen tim dem, diem nhan hong. Phai dat truoc CreateWindow.
--- Khong nap thang ZoneHubUI: ban do da bo nut noi, DependencyBox va KeyPicker ma menu nay dang dung.
+-- Bang mau cua ZoneHubUI. Dat lai o day de ban lui (Obsidian) cung ra mau nay. Phai dat truoc CreateWindow.
 local COLOR = {
     good = "#A6E3A1", money = "#F9E2AF", info = "#89DCEB", dim = "#A6A3B8", bad = "#F38BA8",
 }
-local PILL_ON, PILL_OFF = Color3.fromRGB(44, 84, 62), Color3.fromRGB(48, 45, 65)
+local DARK, RIM = Color3.fromRGB(30, 30, 46), Color3.fromRGB(232, 166, 255)
 pcall(function()
     local s = Library.Scheme
-    s.BackgroundColor = Color3.fromRGB(30, 30, 46)
+    s.BackgroundColor = DARK
     s.MainColor = Color3.fromRGB(48, 45, 65)
     s.AccentColor = Color3.fromRGB(245, 194, 231)
     s.OutlineColor = Color3.fromRGB(87, 82, 104)
@@ -1850,10 +1859,14 @@ local function bold(text)
     return "<b>" .. tostring(text) .. "</b>"
 end
 
+-- Kho icon tai loi thi CreateWindow vap nil neu van dua Icon vao: hoi truoc.
+local okIcon, logo = pcall(function() return Library:GetCustomIcon("sprout") end)
 local Window = Library:CreateWindow({
-    Title = "Pull a Seed", Footer = "Pull a Seed Hub  v" .. VERSION, Icon = "sprout", NotifySide = "Right",
-    ShowCustomCursor = true, DisableSearch = true, GlobalSearch = false, Font = Enum.Font.GothamMedium, CornerRadius = 8, Size = UDim2.fromOffset(800, 580),
-    TabButtonsStyle = { Gap = 4, Padding = 6, CornerRadius = 8, Indicator = true, IndicatorWidth = 3, IndicatorHeight = 18 },
+    Title = "Pull a Seed", Footer = "Hub v" .. VERSION .. " | Pull a Seed", Icon = okIcon and logo and "sprout" or nil,
+    NotifySide = "Right", ShowCustomCursor = true, DisableSearch = true, GlobalSearch = false,
+    Font = Enum.Font.RobotoMono, CornerRadius = 8, Size = UDim2.fromOffset(760, 605),
+    -- Thanh ben chi hien icon; tai icon hong thi mo rong de con doc duoc chu.
+    EnableCompacting = true, SidebarCompacted = okIcon and logo ~= nil, SidebarCompactWidth = 58,
 })
 HUB.unload = function()
     shutdown()
@@ -1861,7 +1874,6 @@ HUB.unload = function()
     pcall(function() Library:Unload() end)
 end
 Library:OnUnload(shutdown)
-
 -- Moi phan cua menu dung rieng: mot phan loi thi cac phan sau van hien.
 local function section(name, fn)
     regain()
@@ -1873,9 +1885,9 @@ end
 -- Goi ham cua game xong thi luong mat quyen dung UI, ke ca giua chung mot phan menu (log 28/12 22:27:34): ban 1.0
 -- mat het o chon hat vi vay. Nen moi lan them widget deu lay lai quyen truoc.
 local lbl, shown = {}, {}
-local function label(box, key, size)
+local function label(box, key)
     regain()
-    lbl[key] = box:AddLabel({ Text = "-", DoesWrap = true, Size = size or 14 })
+    lbl[key] = box:AddLabel({ Text = "-", DoesWrap = true, Size = 14 })
 end
 local function put(key, text)
     if lbl[key] and shown[key] ~= text then     -- chu khong doi thi khong ve lai, do ton may
@@ -1924,18 +1936,22 @@ local function dropdown(box, id, text, key, values, tip)
         end,
     })
 end
--- Nhom chi hien khi widget `id` dang co gia tri `value`.
-local function only(box, store, id, value, fill)
+-- Cac o trong `ids` chi hien khi o `id` dang co gia tri `value`. ZoneHubUI khong co DependencyBox nen tu an / hien.
+local function only(store, id, value, ids)
     regain()
-    local dep = box:AddDependencyBox()
-    fill(dep)
-    regain()
-    dep:SetupDependencies({ { Library[store][id], value } })
+    local main = Library[store][id]
+    local function show()
+        regain()
+        for _, k in ipairs(ids) do
+            Library.Options[k]:SetVisible(main.Value == value)
+        end
+    end
+    main:OnChanged(show)
+    show()
 end
-
 local tabs = {}
 for _, t in ipairs({
-    { "home", "Tổng quan", "layout-dashboard", "Bật tắt nhanh và theo dõi vườn" },
+    { "home", "Tổng quan", "house", "Bật tắt nhanh và theo dõi vườn" },
     { "farm", "Trồng cây", "sprout", "Hạt giống, nhổ cây, giữ và bán" },
     { "pet", "Trứng, pet", "egg", "Ấp trứng và đeo pet" },
     { "event", "Sự kiện", "cloud-lightning", "Thời tiết và trái đột biến" },
@@ -1949,29 +1965,28 @@ for i, r in ipairs(Config.Rarities) do
 end
 
 section("Tong quan", function()
-    local g = tabs.home:AddLeftGroupbox("Điều khiển", "power")
+    local g = tabs.home:AddLeftGroupbox("Tự động", "bot")
+    g:AddDivider("Trạng thái")
+    label(g, "status")
+    label(g, "plan")
+    label(g, "auto")
+    g:AddDivider("Chế độ")
     toggle(g, "PASFarm", "BẬT FARM", "farm", "Mua hạt, trồng, tưới, nhổ, giữ cây xịn, bán cây còn lại.")
     toggle(g, "PASAuto", "Tự chỉnh thông số", "auto", "Nên bật. Hub tính lại mỗi phút theo độ giàu của vườn.")
     toggle(g, "PASWild", "Sự kiện thời tiết", "wild", "Cần bật FARM. Ra bãi cỏ làm sự kiện để lấy trái, có cây chín thì về nhổ.")
-    toggle(g, "PASZeph", "Nhiệm vụ Zeph (thử nghiệm)", "zeph", "Tự nhận và trả nhiệm vụ khi Zeph ghé, 15 phút một lần.")
+    toggle(g, "PASZeph", "Nhiệm vụ Zeph (thử)", "zeph", "Tự nhận và trả nhiệm vụ khi Zeph ghé, 15 phút một lần.")
 
     local n = tabs.home:AddRightGroupbox("Vườn của bạn", "coins")
-    label(n, "money", 17)
+    label(n, "money")
     label(n, "count")
     label(n, "best")
     label(n, "weather")
-
-    local s = tabs.home:AddLeftGroupbox("Đang làm", "activity")
-    label(s, "status", 15)
-    label(s, "plan")
-    label(s, "auto")
 
     local h = tabs.home:AddRightGroupbox("Các hố", "shovel")
     label(h, "holes")
     local o = tabs.home:AddLeftGroupbox("Dự tính lời", "trending-up")
     label(o, "options")
 end)
-
 section("Trong cay", function()
     local g = tabs.farm:AddLeftGroupbox("Hạt giống", "sprout")
     local seeds = { { "Tự chọn (lời nhất)", "auto" } }
@@ -1985,12 +2000,10 @@ section("Trong cay", function()
     dropdown(g, "PASSeed", "Loại hạt", "seed", seeds)
     slider(g, "PASBudget", "Tiền dành cho hạt", "budgetPct", 5, 100, "%", "Dùng khi để Tự chọn.")
     toggle(g, "PASWater", "Tự tưới nước", "water", "Nhân vật đứng trong vườn cầm xô.")
-    only(g, "Toggles", "PASAuto", false, function(d)     -- dang tu chinh thi 3 thanh nay khong co tac dung: an di
-        slider(d, "PASHorizon", "Định treo máy", "horizonMin", 20, 480, " phút", "Treo lâu thì mua hạt đắt hơn và nuôi lâu hơn.")
-        slider(d, "PASGrow", "Nuôi mỗi cây tối đa", "maxGrowMin", 1, 480, " phút")
-        slider(d, "PASSave", "Để dành mua hạt", "saveMin", 0, 60, " phút", "Tính theo số phút thu nhập. 0 = có bao nhiêu mua bấy nhiêu.")
-    end)
-
+    slider(g, "PASHorizon", "Định treo máy", "horizonMin", 20, 480, " phút", "Treo lâu thì mua hạt đắt hơn và nuôi lâu hơn.")
+    slider(g, "PASGrow", "Nuôi mỗi cây tối đa", "maxGrowMin", 1, 480, " phút")
+    slider(g, "PASSave", "Để dành mua hạt", "saveMin", 0, 60, " phút", "Tính theo số phút thu nhập. 0 = có bao nhiêu mua bấy nhiêu.")
+    only("Toggles", "PASAuto", false, { "PASHorizon", "PASGrow", "PASSave" })     -- dang tu chinh thi 3 thanh nay khong co tac dung
     local x = tabs.farm:AddLeftGroupbox("Hạt Gen trong túi", "dna")
     label(x, "gens")
     toggle(x, "PASGen", "Tự trồng / dọn hạt Gen", "gen",
@@ -2001,14 +2014,11 @@ section("Trong cay", function()
     toggle(p, "PASPull", "Tự nhổ", "pull", "Nhổ cả cây bạn tự trồng, trừ cây Gen.")
     dropdown(p, "PASMode", "Khi nào nhổ", "pullMode",
         { { "Thông minh (lời nhất)", "smart" }, { "Chín là nhổ", "ready" }, { "Đủ may mắn", "luck" } })
-    only(p, "Options", "PASMode", "Đủ may mắn", function(d)
-        slider(d, "PASLuck", "May mắn tối thiểu", "pullLuck", 1, 10000)
-    end)
+    slider(p, "PASLuck", "May mắn tối thiểu", "pullLuck", 1, 10000)
+    only("Options", "PASMode", "Đủ may mắn", { "PASLuck" })
     toggle(p, "PASWeather", "Chờ thời tiết đột biến", "weather", "Chỉ nhổ khi thời tiết đủ mạnh.")
-    only(p, "Toggles", "PASWeather", true, function(d)
-        slider(d, "PASWeatherMin", "Hệ số tối thiểu", "weatherMin", 2, 80, "x")
-    end)
-
+    slider(p, "PASWeatherMin", "Hệ số tối thiểu", "weatherMin", 2, 80, "x")
+    only("Toggles", "PASWeather", true, { "PASWeatherMin" })
     local k = tabs.farm:AddRightGroupbox("Giữ và bán", "scale")
     toggle(k, "PASEquip", "Giữ cây ra nhiều tiền hơn", "equip", "Cây hơn ô vườn kém nhất thì giữ và thay vào.")
     toggle(k, "PASSell", "Bán cây còn lại", "sell", "Tắt: mọi cây nhổ ra đều giữ.")
@@ -2074,46 +2084,41 @@ section("Tien ich", function()
     local m = tabs.misc:AddRightGroupbox("Khác", "settings")
     toggle(m, "PASAfk", "Chống AFK", "antiAfk")
     regain()
-    m:AddLabel("Ẩn / hiện menu"):AddKeyPicker("PASKey", { Default = "RightControl", NoUI = true, Text = "Menu" })
-    Library.ToggleKeybind = Library.Options and Library.Options.PASKey or Library.ToggleKeybind
+    m:AddLabel("Ẩn / hiện menu: Ctrl phải")
     m:AddButton({ Text = "Tắt hub", Func = function() HUB.unload() end })
     local l = tabs.misc:AddLeftGroupbox("Nhật ký", "scroll-text")
     label(l, "log", 13)
 end)
 
--- Icon noi: bam de an / hien menu. Cac nut nho duoi icon: bat / tat nhanh, dong bo voi cong tac trong menu.
-local PILLS = { { "Farm", "farm", "PASFarm" }, { "Thời tiết", "wild", "PASWild" }, { "Nhiệm vụ", "zeph", "PASZeph" } }
-section("icon", function()
-    local ok, icon = pcall(function()
-        return Library:AddDraggableImageButton({
-            Icon = "rbxthumb://type=GameIcon&id=" .. game.GameId .. "&w=150&h=150", IconSize = 44,
-            Callback = function() Library:Toggle() end,
-        })
+-- Nut tron tren dinh man hinh: bam de an / hien menu, keo de doi cho.
+section("nut tron", function()
+    local b = Instance.new("ImageButton")
+    b.Name = "PullASeedToggle"
+    b.AnchorPoint = Vector2.new(0.5, 0)
+    b.Position = UDim2.new(0.5, 0, 0, 6)
+    b.Size = UDim2.fromOffset(58, 58)
+    b.BackgroundColor3 = DARK
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = false
+    b.Image = "rbxthumb://type=GameIcon&id=" .. game.GameId .. "&w=150&h=150"
+    b.ZIndex = 50
+    local round = Instance.new("UICorner")
+    round.CornerRadius = UDim.new(1, 0)
+    round.Parent = b
+    local rim = Instance.new("UIStroke")
+    rim.Color = RIM
+    rim.Thickness = 2
+    rim.Parent = b
+    b.Parent = Library.ScreenGui
+    Library:MakeDraggable(b, b, true)
+    local from = nil
+    b.MouseButton1Down:Connect(function() from = b.AbsolutePosition end)
+    b.MouseButton1Click:Connect(function()
+        if not from or (b.AbsolutePosition - from).Magnitude < 6 then      -- keo thi khong tinh la bam
+            Library:Toggle()
+        end
     end)
-    if not ok then
-        icon = Library:AddDraggableButton({ Text = "MENU", Callback = function() Library:Toggle() end })
-    end
-    icon.Button.Position = UDim2.fromOffset(14, 90)
-    for k, p in ipairs(PILLS) do
-        local key, id = p[2], p[3]
-        regain()
-        local b = Library:AddDraggableButton({ Text = p[1], ExcludeScaling = true, ExcludeDragging = true, Callback = function()
-            local v = not ON[key]
-            local t = Library.Toggles and Library.Toggles[id]
-            if t then
-                pcall(function() t:SetValue(v) end)
-            end
-            ON[key] = v
-        end }).Button
-        b.Parent = icon.Button
-        b.AnchorPoint = Vector2.new(0, 0)
-        b.Position = UDim2.new(0, 0, 1, 8 + (k - 1) * 34)
-        b.Size = UDim2.fromOffset(124, 28)
-        b.TextSize = 13
-        p.button = b
-    end
 end)
-
 local UP_NAME = { ["mo them ho"] = "mở thêm hố", ["nang xo nuoc"] = "nâng xô nước", ["mo them o vuon"] = "mở thêm ô vườn" }
 local MODE_NAME = { ready = "chín là nhổ", luck = "chờ đủ may mắn" }
 every(0.5, function()
@@ -2165,24 +2170,17 @@ every(0.5, function()
     for key, value in pairs(text) do
         put(key, value)
     end
-    for _, p in ipairs(PILLS) do
-        if p.button then
-            local on = ON[p[2]] == true
-            p.button.Text = p[1] .. "  " .. paint(on and "good" or "bad", bold(on and "BẬT" or "TẮT"))
-            p.button.BackgroundColor3 = on and PILL_ON or PILL_OFF
-        end
-    end
 end)
 section("Cai dat", function()
-    local SaveManager = assert(loadLib("addons/SaveManager.lua"))
+    local SaveManager = assert(loadLib(source[1] .. source[3]))
     SaveManager:SetLibrary(Library)
     SaveManager:SetIgnoreIndexes({ "PASFarm", "PASCode" })
     SaveManager:SetFolder("PullASeedHub")
-    SaveManager:BuildConfigSection(Window:AddTab("Cài đặt", "wrench", "Lưu và nạp cấu hình"))
+    SaveManager:BuildConfigSection(Window:AddTab("Cài đặt", "settings", "Lưu và nạp cấu hình"))
     SaveManager:LoadAutoloadConfig()
 end)
 
 regain()
 pcall(function()
-    Library:Notify({ Title = "Pull a Seed Hub", Description = "Bấm nút Farm dưới icon để bắt đầu. Bấm icon để ẩn / hiện menu.", Time = 8 })
+    Library:Notify({ Title = "Pull a Seed Hub", Description = "Gạt BẬT FARM để bắt đầu. Bấm nút tròn để ẩn / hiện menu.", Time = 8 })
 end)

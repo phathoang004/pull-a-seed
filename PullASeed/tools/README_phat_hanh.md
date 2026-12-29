@@ -1,4 +1,4 @@
-# Pull a Seed Hub (bản thử nghiệm 1.6.1)
+# Pull a Seed Hub (bản thử nghiệm 1.7)
 
 Script tự farm cho game **Pull a Seed** trên Roblox. Không cần key.
 
@@ -13,16 +13,16 @@ Script tự farm cho game **Pull a Seed** trên Roblox. Không cần key.
 loadstring(game:HttpGet("https://raw.githubusercontent.com/phathoang004/pull-a-seed/main/PullASeed/PullASeed.lua"))()
 ```
 
-3. Bấm nút **Farm** dưới icon. Nút xanh, chữ **BẬT** là đang chạy.
+3. Ở tab **Tổng quan** (hình ngôi nhà), gạt **BẬT FARM**.
 
-Bấm icon hoặc phím Ctrl phải để ẩn/hiện menu.
+Bấm nút tròn trên đỉnh màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 
 ## Tự làm khi bật FARM
 
 - Mua hạt, trồng, tưới, nhổ. Giữ cây ra nhiều tiền, bán cây còn lại.
 - Mở thêm hố, ô vườn và nâng xô nước bằng xu trong game, không dùng Robux.
 - Tự chỉnh thông số theo độ giàu của vườn.
-- Ra bãi cỏ làm sự kiện thời tiết để lấy trái (nút **Thời tiết**).
+- Ra bãi cỏ làm sự kiện thời tiết để lấy trái (công tắc **Sự kiện thời tiết**).
 
 Quà hằng ngày, Bloom Pass và chống AFK chạy cả khi FARM tắt.
 
@@ -35,7 +35,7 @@ Quà hằng ngày, Bloom Pass và chống AFK chạy cả khi FARM tắt.
 | Bán cả túi mỗi phút | Trồng cây | Bán mọi cây chưa khóa. Game chỉ tự giữ Mythic, Secret, Prismatic |
 | Mua và ấp trứng, bán pet rác | Trứng, pet | |
 | Uống thuốc | Tiện ích | |
-| Nhiệm vụ Zeph | Tổng quan (hoặc nút **Nhiệm vụ**) | Chưa thử trong game thật |
+| Nhiệm vụ Zeph | Tổng quan | Chưa thử trong game thật |
 
 ## Chưa chắc chắn
 
