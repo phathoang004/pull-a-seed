@@ -1,0 +1,46 @@
+# ZoneHub - Build an AI (bản thử nghiệm 0.1)
+
+Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
+
+> **Lưu ý:** dùng script là trái luật Roblox, tài khoản có thể bị khóa. Nên dùng acc phụ.
+> Bản 0.1 mới kiểm tra bằng mô phỏng, chưa thử trong game thật.
+
+## Cách chạy
+
+1. Vào game Build an AI, đợi nhà của bạn hiện ra.
+2. Dán lệnh này vào executor rồi chạy:
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/phathoang004/pull-a-seed/main/BuildAnAI/BuildAnAI.lua"))()
+```
+
+3. Ở tab **Home** (hình ngôi nhà), gạt **BẬT FARM**.
+
+Bấm nút tròn trên đỉnh màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
+
+## Tự làm khi bật FARM
+
+- Huấn luyện đời AI kế tiếp, bật lại cầu dao khi có sự cố lúc thi.
+- Bật lại máy đang tắt và cầu dao bị nhảy.
+- Ký hợp đồng có lời và nhận tiền khi xong.
+- Vào xưởng Santa mua máy, nâng máy, trả lời thư, rung chuông, rồi về nhà.
+
+Thùng quà hằng ngày, Frost Pass và chống AFK chạy cả khi FARM tắt.
+
+## Tắt sẵn, tự bật nếu cần
+
+| Chức năng | Ở tab | Lưu ý |
+|---|---|---|
+| Mua đồ của Santa | Event | Dùng tiền của công ty |
+| Tự gọi thợ điện | Shop | Tốn tiền |
+| Tự bán linh kiện rời | Shop | Bán là mất đồ |
+| Tự mở thùng, gấp thùng | Farm | Đồ trong thùng nằm ra sàn |
+
+## Chưa làm được
+
+- Dây điện bị lỏng lúc thi: script chỉ đưa bạn tới nơi, bạn tự cắm lại.
+- Lắp máy và nối dây: bạn tự làm.
+
+## Báo lỗi
+
+Gửi kèm tên executor, ảnh menu và các dòng có chữ `[BuildAnAI]` trong console (F9).

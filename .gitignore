@@ -8,3 +8,9 @@
 !/PullASeed/tools/
 /PullASeed/tools/*
 !/PullASeed/tools/README_phat_hanh.md
+!/BuildAnAI/
+/BuildAnAI/*
+!/BuildAnAI/BuildAnAI.lua
+!/BuildAnAI/tools/
+/BuildAnAI/tools/*
+!/BuildAnAI/tools/README_phat_hanh.md
