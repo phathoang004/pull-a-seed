@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.13"
+local VERSION = "0.14"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -728,6 +728,9 @@ function Do.power()
                             rest("hotLog", 120)
                             log("phong qua nong, cho nguoi roi bat may lai")
                         end
+                    elseif code == "TooFar" or code == "Far" then      -- nguoi choi dang mo man hinh nen hub khong di toi duoc: khong phai loi cua may (do 30/12 00:27)
+                        S.tries[key] = S.tries[key] - 1
+                        rest(key, 15)
                     elseif ok then
                         log("bat may " .. tostring(m:GetAttribute("PartId")))
                     elseif S.tries[key] == 1 then
@@ -1198,10 +1201,12 @@ function Do.circuit(net, c)
     end
     return nil
 end
--- Cau dao nhay sau 5 phut o muc 80% tro len (Power.lua Breaker), nen chi dung toi 78%.
+-- Cau dao chi dem gio nhay khi tai VUOT 80% (B_Power:21 WarnFraction, S_PowerGrid:60). Dung toi 79,5%: bon may N4 trong mot tu can 8.476-8.501 W
+-- tren 10.800 W (78,7%), de muc 78% thi may thu tu khong bao gio co dien (do 30/12 00:25).
+Do.LOAD = 0.795
 function Do.room(net, id)
     local cap = id and net.cap[id] or 0
-    return cap > 0 and cap * 0.78 - (net.watts[id] or 0) or math.huge
+    return cap > 0 and cap * Do.LOAD - (net.watts[id] or 0) or math.huge
 end
 function Do.spareWatts(net, c)
     local id = Do.circuit(net, c)
@@ -2239,11 +2244,14 @@ function Do.rack()
             S.leads = {}
         end
     end
-    local free, live = Do.upFree(net), false
+    local free, live, most = Do.upFree(net), false, nil
     for _, k in ipairs(racks) do
-        local good = k.bolted and k.free and (free or Do.netLive(net, k.model))      -- tu co mang truoc, tu cho mang sau
-        if k.bolted and k.free and (not open or good and not live) then
-            open, live = k, good
+        local good = k.bolted and k.free ~= nil and (free or Do.netLive(net, k.model)) == true      -- tu co mang truoc, tu cho mang sau
+        if k.bolted and k.free then
+            local room = Do.room(net, Do.hostCircuit(net, k.model))      -- trong cac tu co mang thi lay tu con nhieu dien nhat
+            if not open or good and not live or good == live and room > most then
+                open, live, most = k, good, room
+            end
         end
         if not k.bolted and k.count == 0 then
             local bay, why = Do.bay(net, k.model)
@@ -2420,6 +2428,12 @@ function Do.retire()
         return a.tf / a.watts < b.tf / b.watts
     end)
     local stock, price, byKind = Do.market()
+    local function whole(p)     -- dan du 4 card, hoac chi con rap not (da co card)
+        return p and (p.count >= 4 or p.count == 0) and p or nil
+    end
+    if not port and whole(Do.nodePlan(stock, price, byKind, U.purse() * Cfg.buildPct / 100, heat)) then
+        return          -- chua bo may nao cung du cho cho mot N4 day card
+    end
     local freed, lost, plan, count = 0, 0, nil, 0
     for _, c in ipairs(olds) do
         if not plan then
@@ -2431,7 +2445,7 @@ function Do.retire()
                 break
             end
             local p = Do.nodePlan(stock, price, byKind, U.purse() * Cfg.buildPct / 100, heat + freed, freed, port)
-            plan = p and (p.uid or p.count >= 4) and p or nil
+            plan = whole(p)
         end
     end
     if not plan then
@@ -3270,7 +3284,7 @@ function Do.rowPlan()
         end
         return false
     end
-    -- Chia o cho ca hang: moi may mot cong mang va mot o dien trong tam day, mach khong qua 78%. May an dien nhieu chia truoc.
+    -- Chia o cho ca hang: moi may mot cong mang va mot o dien trong tam day, mach khong qua Do.LOAD. May an dien nhieu chia truoc.
     -- Tra ve so may khong co day toi, va true neu trong do co may dang chay.
     local function feed(put)
         table.sort(put, function(a, b) return a.m.draw > b.m.draw end)
@@ -3283,7 +3297,7 @@ function Do.rowPlan()
                 end
             end
             for i, p in ipairs(powers) do
-                local room = (net.cap[p.id] or 0) * 0.78 - (watts[p.id] or 0)
+                local room = (net.cap[p.id] or 0) * Do.LOAD - (watts[p.id] or 0)
                 if not usedPower[i] and (p.at - e.at).Magnitude <= 21 and room >= e.m.draw and (not b or room > top) then
                     b, top = i, room
                 end
