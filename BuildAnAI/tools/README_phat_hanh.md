@@ -1,4 +1,4 @@
-# ZoneHub - Build an AI (bản thử nghiệm 0.8.1)
+# ZoneHub - Build an AI (bản thử nghiệm 0.9)
 
 Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
 
@@ -35,6 +35,7 @@ Thùng quà hằng ngày, Frost Pass và chống AFK chạy cả khi FARM tắt.
 |---|---|---|
 | Tự ráp máy mới (thử nghiệm) | Home | Chạy cả khi FARM tắt. Tốn nhiều tiền: mua cả dàn linh kiện, ráp, cắm dây rồi bật máy |
 | Tự đặt bộ chia điện ở nhà kho (mới) | Farm | Đi kèm Tự cắm dây. Hết ổ thì mua thêm bộ chia 1.200 đô nếu bật Tự mua dây |
+| Tự dựng tủ rack và máy chủ Corbel N4 (mới) | Farm | Đi kèm Tự ráp máy mới, từ nhà kho nhỏ. Đặt tủ, ráp máy chủ cho card loại tủ, đẩy lên ray, đi dây và bật máy |
 | Tự đặt bộ chia mạng (mới) | Farm | Đi kèm Tự cắm dây. Router sắp hết cổng thì mua bộ chia mạng 60 đô nếu bật Tự mua dây |
 | Tự chuyển nhà (mới) | Shop | Đủ tiền là chuyển. Mọi dây bị rút rồi hub cắm lại |
 | Tự xếp máy thẳng hàng (mới) | Farm | Chỉ chọn chỗ dây tới được. Máy bị bê sẽ tắt khoảng một phút rồi được cắm lại.; dây không tới thì trả máy về chỗ cũ |

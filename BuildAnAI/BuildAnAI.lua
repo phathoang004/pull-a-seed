@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.8.1"
+local VERSION = "0.9"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -161,6 +161,7 @@ local function optional(name, fn)
     return m
 end
 Mod.Workshop = optional("xuong Santa", function() return require(RS.Shared.Core.Workshop) end)
+Mod.Rack = optional("tu may chu", function() return require(RS.Shared.Core.Rack) end)
 Mod.WorkWorld = optional("ban do xuong", function() return require(RS.Balancing.Core.WorkshopWorld) end)
 Mod.WorkCtl = optional("cua xuong", function() return require(Mod.init.World.WorkshopController) end)
 Mod.Season = optional("Frost Pass", function() return require(RS.Shared.Core.Season) end)
@@ -664,7 +665,7 @@ function Do.power()
     local seen, now = {}, os.clock()
     for _, m in ipairs(U.parts(function(x) return x:GetAttribute("Kind") == "Case" end)) do
         local uid = m:GetAttribute("Uid")
-        if m:GetAttribute("Running") ~= true and not (S.build and S.build.uid == uid) then
+        if m:GetAttribute("Running") ~= true and not (S.build and S.build.uid == uid) and not (Do.isNode(m) and not m:GetAttribute("Rail")) then
             seen[uid] = S.off[uid] or now
             local key = "pw" .. uid
             if now - seen[uid] >= 20 and ready(key) then
@@ -871,6 +872,17 @@ function Do.hostCircuit(net, host)
         if host:GetAttribute("HostKind") == "Outlet" then
             return tonumber(host:GetAttribute("Circuit"))
         end
+        if host:GetAttribute("HostKind") == "Rack" then
+            local feed
+            for _, p in ipairs(Do.ports(host)) do
+                feed = feed or p.name == "PduIn" and p.plug and net.plugs[p.plug] or nil
+            end
+            host = feed and Do.hostOf(net, Do.other(feed))
+            if not host then
+                return nil
+            end
+            return host:GetAttribute("HostKind") == "Outlet" and tonumber(host:GetAttribute("Circuit")) or nil
+        end
         local cord = host:FindFirstChild("Cord")
         host = cord and Do.hostOf(net, cord:FindFirstChild("EndA"))
     end
@@ -920,12 +932,17 @@ function Do.wirePlan()
             table.insert(cases, 1, { switch = h, uid = h.Name })
         end
     end
+    for _, h in ipairs(net.list) do     -- tu may chu: day dien va day mang cua tu, truoc ca may
+        if h:GetAttribute("HostKind") == "Rack" and h:GetAttribute("Bolted") == true then
+            table.insert(cases, 1, { switch = h, uid = h.Name })
+        end
+    end
     local pairsOf = {}
     for _, plug in pairs(net.plugs) do
         local cable, other = plug.Parent, Do.other(plug)
         if plug.Name == "EndA" and other and cable:GetAttribute("Fixed") ~= true then
             local def = Mod.Leads[tostring(plug:GetAttribute("Sells") or cable:GetAttribute("Sells"))]
-            table.insert(pairsOf, { a = plug, b = other, type = plug:GetAttribute("PortType"),
+            table.insert(pairsOf, { patch = string.find(tostring(plug:GetAttribute("Sells") or cable:GetAttribute("Sells")), "^Patch") ~= nil, a = plug, b = other, type = plug:GetAttribute("PortType"),
                 len = tonumber(plug:GetAttribute("Length") or cable:GetAttribute("Length")) or def and def.Length or 12 })
         end
     end
@@ -940,27 +957,35 @@ function Do.wirePlan()
     end
     local sources = {}
     for _, h in ipairs(net.list) do
-        if Do.SOURCE[h:GetAttribute("HostKind")] and Do.netLive(net, h) then
+        if (Do.SOURCE[h:GetAttribute("HostKind")] or h:GetAttribute("HostKind") == "Rack") and Do.netLive(net, h) then
             for _, p in ipairs(Do.ports(h)) do
                 if p.role == "Source" and os.clock() - ((S.badPort or {})[h.Name .. "/" .. p.name] or -1e9) > 600 then
-                    p.circuit = p.type == "Power" and Do.hostCircuit(net, h) or nil
+                    p.circuit = (p.type == "Power" or p.type == "Power208") and Do.hostCircuit(net, h) or nil
                     table.insert(sources, p)
                 end
             end
         end
     end
     -- Cong nguon tot nhat trong tam day; dien thi chon mach con du nhieu nhat.
+    -- May tren ray chi lay cong cua tu minh (sink.home); may khac khong duoc lay cong cua tu; cong Up chi nhan router.
+    local function allow(sink, host)
+        local kind = host:GetAttribute("HostKind")
+        if sink.home then
+            return host.Name == sink.home
+        end
+        return kind ~= "Rack" and (string.sub(sink.name, 1, 2) ~= "Up" or kind == "Router") and not string.find(host.Name, "^AcPad")
+    end
     local function pick(sink, len, draw)
         local best, short, full
         for _, p in ipairs(sources) do
-            if p.type == sink.type and p.plug == nil and (sink.name ~= "Up" or p.host:GetAttribute("HostKind") == "Router") then
+            if p.type == sink.type and p.plug == nil and allow(sink, p.host) then
                 local dist = (p.at - sink.at).Magnitude
-                if p.type == "Power" and (not p.circuit or net.dead[p.circuit] or Do.room(net, p.circuit) < draw) then
+                if p.type ~= "Net" and (not p.circuit or net.dead[p.circuit] or Do.room(net, p.circuit) < draw) then
                     full = true
                 elseif dist > len - 0.3 then
                     short = math.min(short or math.huge, dist)
                 else
-                    p.score = p.type == "Power" and Do.room(net, p.circuit) - dist or -dist
+                    p.score = p.type == "Power" and not sink.home and Do.room(net, p.circuit) - dist or -dist
                     if not best or p.score > best.score then
                         best = p
                     end
@@ -970,18 +995,20 @@ function Do.wirePlan()
         return best, short, full
     end
     for _, c in ipairs(cases) do
-        if c.switch or (Machine.Compute(c.machine)) > 0 and c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail")
+        if c.switch or (Machine.Compute(c.machine)) > 0 and c.model:GetAttribute("State") == "Loose" and Do.isNode(c.model) == (c.model:GetAttribute("Rail") ~= nil)
             and not (S.build and S.build.uid == c.uid) then
+            local home = not c.switch and c.model:GetAttribute("Rail") and tostring(c.model:GetAttribute("On")) or nil
             local draw = c.switch and 0 or Machine.Draw(c.machine)
             for _, sink in ipairs(Do.ports(c.switch or Do.caseHost(net, c))) do
                 local key = "wire" .. c.uid .. sink.name
-                local word = sink.type == "Power" and "dây điện" or "dây mạng"
-                if sink.role == "Sink" and (sink.type == "Power" or sink.type == "Net") then
+                local word = sink.type == "Power208" and "dây điện của tủ" or (sink.type == "Power" and "dây điện" or "dây mạng") .. (home and " trong tủ" or "")
+                sink.home = home
+                if sink.role == "Sink" and sink.name ~= "Up2" and (sink.type == "Power" or sink.type == "Net" or sink.type == "Power208" and sink.name == "PduIn") then
                     local plug = sink.plug and net.plugs[sink.plug]
                     local far = plug and Do.other(plug)
-                    if sink.type == "Power" and (not plug or far and loose(far)) and not pick(sink, 1e9, draw) then
+                    if sink.type == "Power" and not home and (not plug or far and loose(far)) and not pick(sink, 1e9, draw) then
                         need, S.needPower = true, true
-                    elseif sink.type == "Net" and not plug and not c.switch and not pick(sink, 1e9, 0) then
+                    elseif sink.type == "Net" and not home and not plug and not c.switch and not pick(sink, 1e9, 0) then
                         lack, S.needNet = true, true
                     end
                     if far and loose(far) then              -- moi cam mot dau vao may
@@ -997,7 +1024,7 @@ function Do.wirePlan()
                     elseif not sink.plug then
                         local found, short, full
                         for _, w in ipairs(pairsOf) do
-                            if w.type == sink.type then
+                            if w.type == sink.type and w.patch == (home ~= nil) then
                                 for _, e in ipairs({ { w.a, w.b }, { w.b, w.a } }) do
                                     local near, away = e[1], e[2]
                                     if loose(near) and fits(near, "Sink") then
@@ -1011,8 +1038,8 @@ function Do.wirePlan()
                                         else                -- dau kia da nam o tuong / router
                                             local h = Do.hostOf(net, away)
                                             local kind = h and h:GetAttribute("HostKind")
-                                            local id = h and sink.type == "Power" and Do.hostCircuit(net, h)
-                                            if h and (kind == "Router" or kind == "NetSwitch" and not c.switch and Do.netLive(net, h) or id and not net.dead[id] and Do.room(net, id) >= draw)
+                                            local id = h and sink.type ~= "Net" and Do.hostCircuit(net, h)
+                                            if h and allow(sink, h) and (kind == "Router" or kind == "Rack" and Do.netLive(net, h) or kind == "NetSwitch" and not c.switch and Do.netLive(net, h) or id and not net.dead[id] and Do.room(net, id) >= draw)
                                                 and (away:GetPivot().Position - sink.at).Magnitude <= w.len - 0.3 and ready(key) then
                                                 return { key = key, type = sink.type, sink = { near, sink } }
                                             end
@@ -1023,7 +1050,7 @@ function Do.wirePlan()
                         end
                         -- Soi can mua: ngan nhat voi toi nguon gan nhat con dung duoc.
                         local src = ready(key) and (short or not found) and pick(sink, 1e9, draw)
-                        for _, id in ipairs(src and not lead and { sink.type .. "Lead", sink.type .. "LeadLong" } or {}) do
+                        for _, id in ipairs(src and not lead and (sink.type == "Power208" and { "RackCord" } or home and { "Patch" .. sink.type } or { sink.type .. "Lead", sink.type .. "LeadLong" }) or {}) do
                             if not lead and Mod.Leads[id] and (src.at - sink.at).Magnitude <= Mod.Leads[id].Length - 0.3 then
                                 lead = id
                             end
@@ -1177,13 +1204,14 @@ function Do.cord(job)
         local flat = Vector3.new(d.X, 0, d.Z)
         flat = flat.Magnitude > 0.5 and flat.Unit * math.min(3.5, flat.Magnitude) or Vector3.new(0, 0, 0)
         local high = port.at.Y - back.Y > 5      -- o treo cao: dung duoi no
-        U.tele(port.at + flat + Vector3.new(0, high and -4 or 2.5, 0))
+        local shelf = port.host:GetAttribute("HostKind") == "Rack" and port.host or port.host:GetAttribute("Rail") and port.host
+        U.tele(shelf and (shelf:GetPivot() * CFrame.new(0, 0, -4)).Position or port.at + flat + Vector3.new(0, high and -4 or 2.5, 0))      -- cong cua tu nam phia sau
         local ok, code = step("cam " .. name .. " vao " .. port.name, "Plug", uid, port.host, port.name)
         if ok then
             task.wait(0.6)
             return true
         end
-        blocked = code == "NoRoom" and port.host:GetAttribute("HostKind") == "Machine" and port.host or nil
+        blocked = code == "NoRoom" and port.host:GetAttribute("HostKind") == "Machine" and not port.host:GetAttribute("Rail") and port.host or nil
         if not blocked and (code == "NoRoom" or code == "Taken") then       -- o nay vuong: lan sau chon o khac
             S.badPort = S.badPort or {}
             S.badPort[port.host.Name .. "/" .. port.name] = os.clock()
@@ -1224,7 +1252,12 @@ function Do.earn(compute)
 end
 -- Card co san (roi hoac trong thung) duoc xet truoc; khong co cai nao hon thi moi xet card o cua hang.
 function Do.plan()
-    local cases, net, own, shop = Do.cases(), Do.net(), {}, {}
+    local cases, net, own, shop = {}, Do.net(), {}, {}
+    for _, c in ipairs(Do.cases()) do       -- may trong tu phai keo ra moi thay card duoc: khong dung
+        if not Do.isNode(c.model) then
+            table.insert(cases, c)
+        end
+    end
     local USE = { Gpu = true, Ram = true, Psu = true, Fan = true }
     for _, c in ipairs(cases) do
         -- May tat vi cho cam day van tinh, mien la du mon de chay.
@@ -1626,17 +1659,20 @@ function Do.assemble(base, board, gpu, count, stock, byKind, price)
     if board and not add(board) then
         return nil
     end
-    if not (fill("Cpu", has("Cpu")) and fill("Cooler", has("Cooler")) and fill("Storage", has("Storage"))) then
+    -- May chu N4: bo mach can du 2 CPU, tu tan nhiet nen khong can cooler (B_Machines BootNeeds).
+    if not (fill("Cpu", function(s) return (s.Count.Cpu or 0) > 0 and (not s.NeedFree or (s.NeedFree.Cpu or 0) == 0) end)
+        and fill("Cooler", function(s) return s.Passive == true or (s.Count.Cooler or 0) > 0 end) and fill("Storage", has("Storage"))) then
         return nil
     end
+    local before = #list - 1
     for _ = 1, count do
-        if not add(gpu) then
+        if not add(type(gpu) == "table" and gpu[#list - before] or gpu) then
             return nil
         end
     end
     if not fill("Ram", function(s) return s.RamGB > 0 and s.RamGB >= s.RamNeedGB end)
         or not fill("Fan", function(s) return s.Fanless or (s.Count.Fan or 0) > 0 and s.Airflow >= s.Draw end)
-        or not fill("Psu", function(s) return s.PsuCapacity > 0 and s.PsuCapacity >= s.Draw end)
+        or not fill("Psu", function(s) return s.PsuCapacity > 0 and s.PsuCapacity >= s.Draw and not (s.Redundant and s.Free and (s.Free.Psu or 0) > 0) end)
         or not Do.boots(machine) then
         return nil
     end
@@ -1673,39 +1709,258 @@ function Do.spots(draw)
     end
     return nets, powers, most
 end
-function Do.buildPlan()
-    S.saving, S.wantDrop, S.wantNet = false, false, false
-    if not ON.wire then
-        return nil, "cần bật Tự cắm dây trước"
-    elseif S.rowUndo or os.clock() - (S.cordAt or -1e9) < 15 then     -- day dang tuot: o trong luc nay la o cua may cu, dung tinh cho dan moi
-        return nil, "chờ cắm lại dây cho máy cũ"
-    elseif S.needPower then
-        return nil, "chờ có ổ điện cho máy cũ (" .. (S.splitWhy or S.wireWhy or "hết ổ còn đủ điện") .. ")"
-    elseif S.wireWhy and (S.built or os.clock() - (S.wireSince or 0) < 180) then      -- may cu qua xa, cho 3 phut khong cam duoc: van rap dan dau tien
-        return nil, "chờ cắm xong máy cũ (" .. S.wireWhy .. ")"
+-- TU MAY CHU. Card loai tu (Form Rack) chi lap vao Corbel N4; N4 chi chay khi nam tren ray cua tu da bat vit (S_Rack CanRack).
+-- Tu: dien vao cong PduIn (RackCord tu o 208 V), mang vao Up1 (day tu router); moi N4 lay dien, mang tu cong Pdu / Net cua tu bang day PatchPower, PatchNet.
+function Do.isNode(model)
+    local part = Machine.Part(tostring(model:GetAttribute("PartId")))
+    return part ~= nil and part.Kind == "Case" and part.Form == "Server"
+end
+function Do.racks()
+    local list = {}
+    for _, m in ipairs(U.parts(function(x) return x:GetAttribute("Kind") == "Rack" and x:GetAttribute("State") == "Loose" end)) do
+        local r = { model = m, uid = m:GetAttribute("Uid"), bolted = m:GetAttribute("Bolted") == true, used = {}, count = 0 }
+        for _, c in ipairs(U.parts(function(x) return x:GetAttribute("On") == r.uid and type(x:GetAttribute("Rail")) == "number" end)) do
+            r.used[c:GetAttribute("Rail")] = true
+            r.count = r.count + 1
+        end
+        for rail = 4, 1, -1 do
+            r.free = not r.used[rail] and rail or r.free
+        end
+        table.insert(list, r)
     end
-    local nets, _, room = Do.spots(0)
+    return list
+end
+-- O 208 V tren dau mot cho, con trong va con dien.
+function Do.dropNear(net, at, reach)
+    local best, far
+    for _, h in ipairs(net.list) do
+        local id = h:GetAttribute("HostKind") == "Outlet" and not string.find(h.Name, "^AcPad") and tonumber(h:GetAttribute("Circuit"))
+        for _, p in ipairs(id and not net.dead[id] and Do.ports(h) or {}) do
+            local d = Vector3.new(p.at.X - at.X, 0, p.at.Z - at.Z).Magnitude
+            if p.type == "Power208" and p.role == "Source" and not p.plug and d <= reach and (not best or d < far) then
+                best, far = p, d
+                p.circuit = id
+            end
+        end
+    end
+    return best
+end
+-- Tu da bat vit, con ray trong, con dien: tra ve tu va so W con lai.
+function Do.rackSpot(net)
+    local best, most
+    for _, r in ipairs(Do.racks()) do
+        if r.bolted and r.free then
+            local id = Do.hostCircuit(net, r.model)
+            local drop = not id and Do.dropNear(net, r.model:GetPivot().Position, 7)
+            id = id or drop and drop.circuit
+            local room = id and not net.dead[id] and Do.room(net, id) or 0
+            if room > 0 and (not best or room > most) then
+                best, most = r, room
+            end
+        end
+    end
+    return best, most
+end
+-- Dan N4 ke tiep: dung card tu dang co truoc, thieu thi mua Datacenter.
+function Do.nodePlan(stock, price, byKind, budget, heat)
+    local net = Do.net()
+    local rack, room = Do.rackSpot(net)
+    if not rack then
+        return nil
+    end
+    local base, uid = nil, nil
+    for _, c in ipairs(Do.cases(true)) do
+        if Do.isNode(c.model) and not c.model:GetAttribute("Rail") and c.model:GetAttribute("PartId") == "NodeN4" then
+            if Do.boots(c.machine) then
+                return nil          -- con mot may lap xong chua len ray
+            end
+            base, uid = c.machine, c.uid
+        end
+    end
+    if not base and not stock.NodeN4 and not price.NodeN4 then
+        return nil
+    end
+    local cards, shop = {}, nil
+    for _, id in ipairs(byKind.Gpu or {}) do
+        local part = Machine.Part(id)
+        if part.Form == "Rack" then
+            for _ = 1, stock[id] and #stock[id] or 0 do
+                table.insert(cards, id)
+            end
+            if price[id] and not part.Exclusive and (not shop or part.Compute > Machine.Part(shop).Compute) then
+                shop = id
+            end
+        end
+    end
+    table.sort(cards, function(a, b) return Machine.Part(a).Compute > Machine.Part(b).Compute end)
+    for _ = 1, shop and 4 or 0 do
+        table.insert(cards, shop)
+    end
+    local machine = base or Machine.New("NodeN4")
+    local sum, now = Machine.Summary(machine), U.num("SiteCompute")
+    local first, best, dream = (uid or stock.NodeN4) and 0 or price.NodeN4, nil, nil
+    for _, board in ipairs((sum.Count.Motherboard or 0) > 0 and { false } or byKind.Motherboard or {}) do
+        for n = (sum.Count.Gpu or 0) > 0 and 0 or 1, math.min(4, #cards) do
+            local p = Do.assemble(machine, board, cards, n, stock, byKind, price)
+            if not p or p.draw > math.min(room, heat) then
+                break
+            end
+            p.node, p.caseId, p.uid, p.count, p.gpu, p.cost = true, "NodeN4", uid, n, cards[1], p.cost + first
+            p.money = Do.earn(now + p.compute) - Do.earn(now)
+            p.score = (p.money + p.compute * 5) * 240 - p.cost
+            if p.score > 0 then
+                if p.cost <= budget and (not best or p.score > best.score) then best = p end
+                if not dream or p.score > dream.score then dream = p end
+            end
+        end
+    end
+    if best then
+        best.name = string.format("máy chủ Corbel N4, %.0f TF", best.compute)
+    end
+    return best, dream
+end
+-- O dat tu (Building.RackBays, thuoc tinh Bay / Row): tha tu dung khung thi tu bat vit (RackView BayFor:2221, GrabController:4456).
+function Do.bay(net, rack)
+    local room
+    local ok, lot = pcall(function() return Mod.LotAccess.LotFor(rack) end)
+    local house = ok and lot and lot:FindFirstChild("Building")
+    room = house and house:FindFirstChild("RackBays")
+    if not room then
+        return nil, "không thấy ô đặt tủ trong nhà này"
+    end
+    local taken = {}
+    for _, r in ipairs(Do.racks()) do
+        if r.model ~= rack then
+            taken[tostring(r.model:GetAttribute("Bay"))] = true
+        end
+    end
+    local body = Mod.Handling.RootOf(rack)
+    local frame, best, far
+    for _, m in ipairs(room:GetChildren()) do
+        local bay, row = m:GetAttribute("Bay"), m:GetAttribute("Row")
+        if m:IsA("BasePart") and type(bay) == "string" and type(row) == "string" then
+            frame = frame or m.CFrame
+            local p = frame:PointToObjectSpace(m.Position)
+            local f = Mod.Rack.BayFrame({ X = p.X, Z = p.Z, Row = row, Back = m:GetAttribute("Back") })
+            local d = (m.Position - rack:GetPivot().Position).Magnitude
+            if f and body and not taken[bay] and m:GetAttribute("Live") ~= false and Do.dropNear(net, m.Position, 7) and (not best or d < far) then
+                local at = (frame * CFrame.new(f.X, 0, f.Z)).Position
+                best, far = { bay = bay, cf = CFrame.new(Vector3.new(at.X, m.Position.Y - m.Size.Y / 2 + body.Size.Y / 2, at.Z)) * frame.Rotation * CFrame.Angles(0, math.rad(f.Yaw), 0) }, d
+            end
+        end
+    end
+    return best, not best and "không còn ô đặt tủ nào có ổ 208 V trống" or nil
+end
+function Do.rack()
+    S.racking = false
+    if not ON.build or not Mod.Rack or not ready("rack") or not U.free() or S.build or S.held then
+        return
+    end
+    rest("rack", 8)
+    if (S.rackFails or 0) >= 3 then
+        S.rackFails = 0
+        rest("rack", 600)
+        return
+    end
+    local racks, net, r = Do.racks(), Do.net(), U.hrp()
+    local back, open = r and r.Position, nil
+    if not back then
+        return
+    end
+    local function done(ok, why)
+        U.tele(back)
+        S.rackFails = ok and 0 or (S.rackFails or 0) + 1
+        S.rackWhy = not ok and why or nil
+        S.rest.wire = nil
+        if ok then
+            S.leads = {}
+        end
+    end
+    for _, k in ipairs(racks) do
+        open = open or k.bolted and k.free and k or nil
+        if not k.bolted and k.count == 0 then
+            local bay, why = Do.bay(net, k.model)
+            if not bay then
+                S.rackWhy = why
+                return
+            end
+            S.racking = true
+            Work.leave()
+            S.status = "đặt tủ máy chủ"
+            local home = k.model:GetPivot()
+            log("tu may chu: day toi o " .. bay.bay)
+            Do.go(home.Position)
+            local ok = Do.part("nhac tu", home.Position, "Take", k.uid)
+            if ok then
+                U.tele((bay.cf * CFrame.new(0, 0, 6)).Position)
+                task.wait(0.4)
+                ok = Do.part("dat tu vao o", nil, "PutDown", k.uid, bay.cf)
+                if not ok then
+                    Do.go(home.Position)
+                    Do.part("tra tu ve cho cu", home.Position, "PutDown", k.uid, home)
+                end
+                task.wait(0.6)
+                ok = ok and k.model:GetAttribute("Bolted") == true
+            end
+            log("tu may chu:", ok and "da bat vit" or "chua bat vit duoc")
+            return done(ok, "chưa đặt được tủ vào ô " .. bay.bay)
+        end
+    end
+    for _, c in ipairs(Do.cases()) do
+        if open and Do.isNode(c.model) and c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail") and Do.boots(c.machine) then
+            S.racking = true
+            Work.leave()
+            S.status = "đẩy máy chủ vào tủ"
+            local home = c.model:GetPivot()
+            local ok = Do.uncover(c.model)
+            Do.go(home.Position)
+            ok = ok and Do.part("nhac may chu", home.Position, "Take", c.uid)
+            if ok then
+                local front = (open.model:GetPivot() * CFrame.new(0, 0, 5)).Position
+                U.tele(front)
+                task.wait(0.3)
+                ok = Do.part("day vao ray " .. open.free, front, "Rack", c.uid, open.uid, open.free)
+                if not ok then
+                    Do.go(home.Position)
+                    Do.part("tra may chu ve cho cu", home.Position, "PutDown", c.uid, home)
+                end
+            end
+            return done(ok, "chưa đẩy được máy chủ vào tủ")
+        end
+    end
+    if open then
+        S.rackWhy = nil
+        return
+    end
+    -- Het ray trong: mo thung tu co san, hoac mua tu khi da co card loai tu / du tien cho ca dan.
+    local box = U.parts(function(x) return x:GetAttribute("Kind") == "Box" and x:GetAttribute("Contains") == "RackR4" and x:GetAttribute("Open") ~= true end)[1]
+    if box then
+        S.racking = true
+        Work.leave()
+        return done(Do.unbox(box, "RackR4") ~= nil, "không mở được thùng tủ")
+    end
+    if S.rackBuy and os.clock() - S.rackBuy < 300 then
+        S.rackWhy, S.racking = "đã mua tủ, đang chờ giao", true
+        return
+    end
     local load, shed = Do.heat()
-    -- Cong router cuoi cung de danh noi bo chia mang.
-    S.wantNet = #nets <= 1
-    S.netSince = S.wantNet and (S.netSince or os.clock()) or nil
-    if S.wantNet and (S.netting or os.clock() - S.netSince < 20) then
-        return nil, S.netWhy or "đang thêm bộ chia mạng"
-    elseif #nets == 0 then
-        return nil, S.netWhy or "router hết cổng mạng"
+    local cards, spare = 0, nil
+    for id, items in pairs(Do.stock()) do
+        local part = Machine.Part(id)
+        cards = cards + (part.Kind == "Gpu" and part.Form == "Rack" and #items or 0)
     end
-    local watts = math.min(room, shed * 0.95 - load)
-    -- Nha kho: con it dien thi dat them bo chia truoc, dan lon loi hon dan be ti. Nha khac khong co o 208 V: sau 20 giay cu tinh tiep.
-    S.wantDrop = room < 1300 and shed * 0.95 - load >= 1300
-    S.dropSince = S.wantDrop and (S.dropSince or os.clock()) or nil
-    if S.wantDrop and (S.splitting or os.clock() - S.dropSince < 20) then
-        return nil, S.splitWhy or "đang tìm chỗ đặt thêm bộ chia điện"
+    for _, h in ipairs(net.list) do      -- phai con mot o 208 V trong cho tu
+        spare = spare or h:GetAttribute("HostKind") == "Outlet" and string.find(h.Name, "^Drop") and Do.ports(h)[1] and Do.dropNear(net, Do.ports(h)[1].at, 1) or nil
     end
-    if watts < 150 then
-        return nil, room < 150 and "mạch điện đã đầy" or "phòng quá nóng, không thêm máy được"
+    if spare and not S.rackBuy and shed * 0.95 - load >= 2200 and U.cash() * Cfg.buildPct / 100 >= (cards > 0 and 30000 or 170000) and Economy.CanBuy("RackR4", 1, U.shopCtx()) then
+        local ok, code, text = U.call("ShopIntent", "Buy", "RackR4", 1)
+        log("mua tu RackR4:", ok and "xong, doi giao" or U.why(code, text))
+        S.rackBuy = ok and os.clock() or nil
+        rest("rack", ok and 20 or 120)
     end
-    local stock, price, byKind, ctx = Do.stock(), {}, {}, U.shopCtx()
-    local rich, seen = {}, {}
+end-- Mon co san, gia mon mua duoc, danh sach theo loai.
+function Do.market()
+    local stock, price, byKind, ctx = Do.stock(), {}, {}, U.shopCtx()    local rich, seen = {}, {}
     for k, v in pairs(ctx) do
         rich[k] = v
     end
@@ -1729,6 +1984,50 @@ function Do.buildPlan()
     for id in pairs(stock) do
         put(id)
     end
+    return stock, price, byKind
+end
+function Do.buildPlan()
+    S.saving, S.wantDrop, S.wantNet = false, false, false
+    if not ON.wire then
+        return nil, "cần bật Tự cắm dây trước"
+    elseif S.rowUndo or os.clock() - (S.cordAt or -1e9) < 15 then     -- day dang tuot: o trong luc nay la o cua may cu, dung tinh cho dan moi
+        return nil, "chờ cắm lại dây cho máy cũ"
+    elseif S.needPower then
+        return nil, "chờ có ổ điện cho máy cũ (" .. (S.splitWhy or S.wireWhy or "hết ổ còn đủ điện") .. ")"
+    elseif S.wireWhy and (S.built or os.clock() - (S.wireSince or 0) < 180) then      -- may cu qua xa, cho 3 phut khong cam duoc: van rap dan dau tien
+        return nil, "chờ cắm xong máy cũ (" .. S.wireWhy .. ")"
+    end
+    local nets, _, room = Do.spots(0)
+    local load, shed = Do.heat()
+    if Mod.Rack and Do.rackSpot(Do.net()) then      -- con ray trong trong tu: may chu manh hon moi dan thuong
+        local stock, price, byKind = Do.market()
+        local node, want = Do.nodePlan(stock, price, byKind, U.cash() * Cfg.buildPct / 100, shed * 0.95 - load)
+        if node then
+            return node
+        elseif want then
+            S.saving = true
+            return nil, "đang để dành tiền, máy chủ kế tiếp cần $" .. U.money(want.cost * 100 / Cfg.buildPct)
+        end
+    end
+    -- Cong router cuoi cung de danh noi bo chia mang.
+    S.wantNet = #nets <= 1
+    S.netSince = S.wantNet and (S.netSince or os.clock()) or nil
+    if S.wantNet and (S.netting or os.clock() - S.netSince < 20) then
+        return nil, S.netWhy or "đang thêm bộ chia mạng"
+    elseif #nets == 0 then
+        return nil, S.netWhy or "router hết cổng mạng"
+    end
+    local watts = math.min(room, shed * 0.95 - load)
+    -- Nha kho: con it dien thi dat them bo chia truoc, dan lon loi hon dan be ti. Nha khac khong co o 208 V: sau 20 giay cu tinh tiep.
+    S.wantDrop = room < 1300 and shed * 0.95 - load >= 1300
+    S.dropSince = S.wantDrop and (S.dropSince or os.clock()) or nil
+    if S.wantDrop and (S.splitting or os.clock() - S.dropSince < 20) then
+        return nil, S.splitWhy or "đang tìm chỗ đặt thêm bộ chia điện"
+    end
+    if watts < 150 then
+        return nil, room < 150 and "mạch điện đã đầy" or "phòng quá nóng, không thêm máy được"
+    end
+    local stock, price, byKind = Do.market()
     local now, budget = U.num("SiteCompute"), U.cash() * Cfg.buildPct / 100
     local base, best, dream = Do.earn(now), nil, nil
     local function consider(machine, caseId, uid, first)
@@ -1756,13 +2055,13 @@ function Do.buildPlan()
         end
     end
     for _, c in ipairs(Do.cases(true)) do       -- vo may do dang thi lam not cai do
-        if not c.on and not c.model:GetAttribute("Rail") and not Do.boots(c.machine) then
+        if not c.on and not c.model:GetAttribute("Rail") and not Do.isNode(c.model) and not Do.boots(c.machine) then
             consider(c.machine, c.model:GetAttribute("PartId"), c.uid, 0)
         end
     end
     if not best then
         for _, id in ipairs(byKind.Case or {}) do
-            if Machine.Part(id).Mass == "TwoHands" then     -- node cho tu rack thi khong rap kieu nay
+            if Machine.Part(id).Mass == "TwoHands" and Machine.Part(id).Form ~= "Server" then     -- node cho tu rack thi khong rap kieu nay
                 consider(Machine.New(id), id, nil, stock[id] and 0 or price[id])
             end
         end
@@ -1791,7 +2090,7 @@ function Do.part(name, near, ...)
     end
     if ok and verb == "Take" then
         S.held = { uid = uid, at = m and near and CFrame.new(near) or nil }
-    elseif ok and (verb == "PutDown" or verb == "Seat") then
+    elseif ok and (verb == "PutDown" or verb == "Seat" or verb == "Rack") then
         S.held = nil
     end
     log("rap: " .. name .. ":", ok and "xong" or tostring(code) .. " " .. U.why(code, text))
@@ -1806,6 +2105,7 @@ function Do.tidy()
             S.tries, S.badPort, S.leads, S.build, S.buildStop, S.rowUndo, S.rowOff, S.rowRuns = {}, nil, {}, nil, nil, nil, nil, nil
             S.splitFails, S.splitWhy, S.splitBuy, S.wireSince, S.needPower, S.wantDrop = 0, nil, nil, nil, false, false
             S.netFails, S.netWhy, S.netBuy, S.netAt, S.needNet, S.wantNet = 0, nil, nil, nil, false, false
+            S.rackFails, S.rackWhy, S.rackBuy = 0, nil, nil
             for key in pairs(S.rest) do
                 if string.sub(key, 1, 4) == "wire" or string.sub(key, 1, 2) == "pw" or key == "split" or key == "switch" then
                     S.rest[key] = nil
@@ -2096,7 +2396,7 @@ end
 -- ROUTER HET CONG: NetSwitch (60 do) cam dien, noi cong "Up" ve router thi co them 4 cong mang (B_Cables:30, B_Store:375). Khong noi chuoi duoc.
 function Do.netLive(net, h)
     local kind = h:GetAttribute("HostKind")
-    if kind ~= "NetSwitch" then
+    if kind ~= "NetSwitch" and kind ~= "Rack" then
         return true
     end
     local id = Do.hostCircuit(net, h)
@@ -2104,7 +2404,7 @@ function Do.netLive(net, h)
         return false
     end
     for _, p in ipairs(Do.ports(h)) do
-        local plug = p.name == "Up" and p.plug and net.plugs[p.plug]
+        local plug = string.sub(p.name, 1, 2) == "Up" and p.plug and net.plugs[p.plug]
         local far = plug and Do.hostOf(net, Do.other(plug))
         if far and far:GetAttribute("HostKind") == "Router" then
             return true
@@ -2234,6 +2534,14 @@ function Do.split()
             end
         end
     end
+    for _, k in ipairs(Do.racks()) do        -- o tren dau tu de danh cho day cua tu
+        local keep = not Do.hostCircuit(net, k.model) and Do.dropNear(net, k.model:GetPivot().Position, 1e9)
+        for i = #drops, 1, -1 do
+            if keep and drops[i].host == keep.host then
+                table.remove(drops, i)
+            end
+        end
+    end
     if #drops == 0 then
         return
     elseif (S.splitFails or 0) >= 3 then       -- 3 lan khong xong: nghi 5 phut, do dac co the da doi cho
@@ -2308,7 +2616,7 @@ function Do.gather()
     rest("gather", 15)
     local net = Do.net()
     for _, c in ipairs(Do.cases()) do
-        if (Machine.Compute(c.machine)) > 0 and not c.on and c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail") and (S.tries["gather" .. c.uid] or 0) < 2 then
+        if (Machine.Compute(c.machine)) > 0 and not c.on and c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail") and not Do.isNode(c.model) and (S.tries["gather" .. c.uid] or 0) < 2 then
             local draw, far = Machine.Draw(c.machine), false
             local nets, powers = Do.spots(draw)
             for _, sink in ipairs(Do.ports(Do.caseHost(net, c))) do
@@ -2343,7 +2651,7 @@ function Do.rowPlan()
     local H, list, pitch = Mod.Handling, {}, 0
     for _, c in ipairs(Do.cases(true)) do
         local body = H.RootOf(c.model)
-        if body and c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail") then
+        if body and c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail") and not Do.isNode(c.model) then
             local at = c.model:GetPivot()
             table.insert(list, { model = c.model, uid = c.uid, at = at, draw = (Machine.Compute(c.machine)) > 0 and Machine.Draw(c.machine) or 0, on = c.on, size = body.Size, floor = at.Position.Y - body.Size.Y / 2 })
             pitch = math.max(pitch, body.Size.Z)
@@ -2365,7 +2673,7 @@ function Do.rowPlan()
         for _, p in ipairs(Do.SOURCE[h:GetAttribute("HostKind")] and Do.ports(h) or {}) do
             local used = p.plug and net.plugs[p.plug]      -- o dang nuoi may thi van tinh; o nuoi quat, thiet bi, bo chia mang thi khong
             local far = used and Do.hostOf(net, Do.other(used))
-            local fixed = used and used.Parent and used.Parent:GetAttribute("Fixed") == true or far and far:GetAttribute("HostKind") == "NetSwitch"
+            local fixed = used and used.Parent and used.Parent:GetAttribute("Fixed") == true or far and (far:GetAttribute("HostKind") == "NetSwitch" or far:GetAttribute("HostKind") == "Rack")
             if p.role == "Source" and not fixed and (p.type == "Net" and Do.netLive(net, h) or p.type == "Power" and id and not net.dead[id]) then
                 table.insert(p.type == "Net" and nets or powers, { at = p.at, id = id })
             end
@@ -2779,7 +3087,7 @@ function Do.build()
         b.uid = model:GetAttribute("Uid")
         case = { model = model, uid = b.uid }
     end
-    if fresh and not Do.settleCase(case.model, b.plan.draw) then
+    if fresh and not b.plan.node and not Do.settleCase(case.model, b.plan.draw) then
         S.wantDrop = true
         return fail("không đặt được vỏ máy gần router và ổ điện")
     end
@@ -2871,7 +3179,7 @@ function Do.sellList()
     for _, row in ipairs(rows) do
         local part = Machine.Part(row.Id)
         local weak = part.Kind ~= "Gpu" or (tonumber(part.Compute) or 0) < top * 0.5
-        if Do.KEEP[part.Kind] and weak and not part.Exclusive and row.Each > 0 and not (part.Kind == "Gpu" and part.Form) then
+        if Do.KEEP[part.Kind] and part.Form ~= "Server" and weak and not part.Exclusive and row.Each > 0 and not (part.Kind == "Gpu" and part.Form) then
             local key = part.Kind .. (part.Kind == "Motherboard" and tostring(part.Form) or "")
             groups[key] = groups[key] or { keep = Do.KEEP[part.Kind] }
             for _, uid in ipairs(row.Ready) do
@@ -3092,7 +3400,7 @@ every("viec", 0.5, function()
     end
     S.status = not ON.farm and "chỉ ráp máy (FARM đang tắt)" or Work.inside() and "trong xưởng Santa" or "đang theo dõi"
     -- Nguoi dung bat rieng "Tu rap may moi" thi van phai chay duoc: chi lam cac viec cua may, khong huan luyen hay vao xuong.
-    for _, name in ipairs(not ON.farm and { "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "build", "row" } or { "glitch", "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "train", "deals", "build", "upgrade", "row", "boxes", "autoJob", "santa", "move" }) do
+    for _, name in ipairs(not ON.farm and { "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "build", "rack", "row" } or { "glitch", "tidy", "breakers", "wire", "split", "switch", "gather", "power", "door", "train", "deals", "build", "rack", "upgrade", "row", "boxes", "autoJob", "santa", "move" }) do
         local ok, err = pcall(Do[name])
         if not ok and S["err" .. name] ~= tostring(err) then
             S["err" .. name] = tostring(err)
@@ -3576,7 +3884,7 @@ section("Tong quan", function()
     label(g, "deal")
     g:AddDivider("Chế độ")
     toggle(g, "BAIFarm", "BẬT FARM", "farm", "Huấn luyện, sửa sự cố, bật máy, làm hợp đồng, xưởng Santa.")
-    toggle(g, "BAIBuild", "Tự ráp máy mới", "build", "Chạy cả khi FARM tắt. Hub tự mua dây và linh kiện, ráp, cắm dây và bật máy. Tốn tiền thật của công ty.")
+    toggle(g, "BAIBuild", "Tự ráp máy mới", "build", "Chạy cả khi FARM tắt. Hub tự mua dây và linh kiện, ráp, cắm dây và bật máy. Ở nhà kho còn dựng tủ rack và ráp máy chủ Corbel N4 cho card loại tủ. Tốn tiền thật của công ty.")
     label(g, "build")
     toggle(g, "BAIWork", "Xưởng Santa", "work", "Cần bật FARM. Hub tự vào xưởng nâng máy rồi về.")
     toggle(g, "BAIRewards", "Tự nhận quà miễn phí", "rewards", "Thùng quà hằng ngày và Frost Pass. Chạy cả khi FARM tắt.")
@@ -3795,6 +4103,9 @@ every("menu", 0.5, function()
     text.wire = S.wireWhy and paint("bad", S.wireWhy) or paint("dim", "Dây: chưa thấy máy nào hở dây  •  đã cắm " .. (S.wired or 0) .. " sợi")
     text.build = not ON.build and paint("dim", "Tắt") or S.buildStop and paint("bad", "Đã ngừng: " .. S.buildStop)
         or S.build and paint("info", "Đang ráp: " .. tostring(S.build.plan.name) .. string.format(" (+%.0f TF)", S.build.plan.compute)) or paint("dim", S.buildWhy and "Chưa ráp: " .. S.buildWhy or "Đang tính") .. (S.built and "  •  đã ráp " .. S.built or "")
+    if ON.build and S.rackWhy then
+        text.build = text.build .. "\n" .. paint("dim", "Tủ máy chủ: " .. S.rackWhy)
+    end
     text.row = paint("dim", "Xếp hàng: " .. (S.rowText or "chưa xếp"))
     text.up = S.upText
     text.advice = U.num("SiteCompute") <= 0 and paint("bad", "Không máy nào chạy! Kiểm tra dây điện và dây mạng của máy.") or tier and U.cash() >= price * 1.2 and paint("info", "Đủ tiền chuyển lên " .. tier .. ": mở card mạnh hơn (tab Shop)") or S.upText
