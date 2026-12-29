@@ -7,7 +7,7 @@
 --
 -- Vong lap chinh (muc 6) la MOT luong duy nhat lam lan luot moi viec, de hai viec khong giat nhan vat.
 
-local VERSION = "1.7"
+local VERSION = "1.7.1"
 
 ---------------------------------------------------------------------
 -- 0. GENERATION GUARD -- chiu duoc inject lai nhieu lan
@@ -1859,10 +1859,11 @@ local function bold(text)
     return "<b>" .. tostring(text) .. "</b>"
 end
 
--- Kho icon tai loi thi CreateWindow vap nil neu van dua Icon vao: hoi truoc.
+-- Khong dua Icon vao: thanh ben thu gon thi thu vien tu hien chu cai dau cua Title, cung kieu voi nut tron.
 local okIcon, logo = pcall(function() return Library:GetCustomIcon("sprout") end)
+local LOGO = ""      -- ma anh logo ZoneHub, vd "rbxassetid://123"; de trong thi hien chu Z
 local Window = Library:CreateWindow({
-    Title = "Pull a Seed", Footer = "Hub v" .. VERSION .. " | Pull a Seed", Icon = okIcon and logo and "sprout" or nil,
+    Title = "ZoneHub", Footer = "discord.gg/zonehub | Pull a Seed v" .. VERSION, Icon = LOGO ~= "" and LOGO or nil,
     NotifySide = "Right", ShowCustomCursor = true, DisableSearch = true, GlobalSearch = false,
     Font = Enum.Font.RobotoMono, CornerRadius = 8, Size = UDim2.fromOffset(760, 605),
     -- Thanh ben chi hien icon; tai icon hong thi mo rong de con doc duoc chu.
@@ -2092,7 +2093,7 @@ end)
 
 -- Nut tron tren dinh man hinh: bam de an / hien menu, keo de doi cho.
 section("nut tron", function()
-    local b = Instance.new("ImageButton")
+    local b = Instance.new("TextButton")
     b.Name = "PullASeedToggle"
     b.AnchorPoint = Vector2.new(0.5, 0)
     b.Position = UDim2.new(0.5, 0, 0, 6)
@@ -2100,7 +2101,11 @@ section("nut tron", function()
     b.BackgroundColor3 = DARK
     b.BorderSizePixel = 0
     b.AutoButtonColor = false
-    b.Image = "rbxthumb://type=GameIcon&id=" .. game.GameId .. "&w=150&h=150"
+    b.RichText = true
+    b.Font = Enum.Font.Garamond
+    b.Text = LOGO == "" and "<b><i>Z</i></b>" or ""
+    b.TextSize = 40
+    b.TextColor3 = Color3.fromRGB(245, 194, 231)
     b.ZIndex = 50
     local round = Instance.new("UICorner")
     round.CornerRadius = UDim.new(1, 0)
@@ -2108,7 +2113,18 @@ section("nut tron", function()
     local rim = Instance.new("UIStroke")
     rim.Color = RIM
     rim.Thickness = 2
+    rim.ApplyStrokeMode = Enum.ApplyStrokeMode.Border       -- khong co dong nay thi vien chu thay vi vien nut
     rim.Parent = b
+    if LOGO ~= "" then
+        local pic = Instance.new("ImageLabel")
+        pic.BackgroundTransparency = 1
+        pic.AnchorPoint = Vector2.new(0.5, 0.5)
+        pic.Position = UDim2.new(0.5, 0, 0.5, 0)
+        pic.Size = UDim2.new(0.7, 0, 0.7, 0)
+        pic.Image = LOGO
+        pic.ZIndex = 51
+        pic.Parent = b
+    end
     b.Parent = Library.ScreenGui
     Library:MakeDraggable(b, b, true)
     local from = nil
@@ -2182,5 +2198,5 @@ end)
 
 regain()
 pcall(function()
-    Library:Notify({ Title = "Pull a Seed Hub", Description = "Gạt BẬT FARM để bắt đầu. Bấm nút tròn để ẩn / hiện menu.", Time = 8 })
+    Library:Notify({ Title = "ZoneHub", Description = "Gạt BẬT FARM để bắt đầu. Bấm nút tròn để ẩn / hiện menu.", Time = 8 })
 end)

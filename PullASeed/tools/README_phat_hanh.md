@@ -1,4 +1,4 @@
-# Pull a Seed Hub (bản thử nghiệm 1.7)
+# ZoneHub - Pull a Seed (bản thử nghiệm 1.7.1)
 
 Script tự farm cho game **Pull a Seed** trên Roblox. Không cần key.
 
