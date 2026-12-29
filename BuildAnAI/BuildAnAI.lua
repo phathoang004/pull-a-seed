@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.8"
+local VERSION = "0.8.1"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -1573,7 +1573,8 @@ function Do.stock()
         local id = m:GetAttribute(box and "Contains" or "PartId")
         -- Tu nha kho hang ve theo kien (Bulk.PackOf): Count = so mon con trong kien; mo roi thi tung mon troi len, lay mon nay mon sau len (Holder.Pops).
         local n = box and tonumber(m:GetAttribute("Count")) or box and m:GetAttribute("Open") == true and 0 or 1
-        if type(id) == "string" and Machine.Part(id) and not (box and m:GetAttribute("Flat") == true) then
+        local dead = box and os.clock() - ((S.deadBox or {})[m:GetAttribute("Uid")] or -1e9) < 600      -- kien da mo ma khong nha hang
+        if type(id) == "string" and Machine.Part(id) and not dead and not (box and m:GetAttribute("Flat") == true) then
             list[id] = list[id] or {}
             for _ = 1, math.min(n, 60) do
                 table.insert(list[id], box and #list[id] + 1 or 1, m)
@@ -1732,9 +1733,10 @@ function Do.buildPlan()
     local base, best, dream = Do.earn(now), nil, nil
     local function consider(machine, caseId, uid, first)
         local boards = (Machine.Summary(machine).Count.Motherboard or 0) > 0 and { false } or byKind.Motherboard or {}
+        local least = (Machine.Summary(machine).Count.Gpu or 0) > 0 and 0 or 1      -- da co card: chi can mua not RAM, nguon...
         for _, board in ipairs(boards) do
             for _, gpu in ipairs(byKind.Gpu or {}) do
-                for n = 1, 8 do
+                for n = least, 8 do
                     local p = Do.assemble(machine, board, gpu, n, stock, byKind, price)
                     if not p or p.draw > watts then
                         break
@@ -1766,7 +1768,7 @@ function Do.buildPlan()
         end
     end
     if best then
-        best.name = string.format("%s, %d x %s", tostring(Machine.Part(best.caseId).Name), best.count, tostring(Machine.Part(best.gpu).Name))
+        best.name = best.count == 0 and tostring(Machine.Part(best.caseId).Name) .. ", ráp nốt món còn thiếu" or string.format("%s, %d x %s", tostring(Machine.Part(best.caseId).Name), best.count, tostring(Machine.Part(best.gpu).Name))
         return best
     end
     S.saving = dream ~= nil
@@ -1967,7 +1969,10 @@ function Do.unbox(box, id)
             return m
         end
     end
-    log("rap: mo thung roi ma khong thay " .. id)
+    -- Do 29/12 19:14: kien RAM da mo tu truoc khong nha hang, hub thu lai dung kien do 3 lan roi ngung ca phien. Bo qua no 10 phut, dung thung khac.
+    S.deadBox = S.deadBox or {}
+    S.deadBox[box:GetAttribute("Uid")] = os.clock()
+    log("rap: mo thung roi ma khong thay " .. id .. ", dung thung khac")
     return nil
 end
 -- Vo may moi giao nam o cua: neu xa router hoac o dien qua thi be vao cho gan ca hai.
@@ -2649,14 +2654,22 @@ function Do.row()
     log("xep hang xong " .. moved .. " may, con " .. #jobs)
     S.rowText = #jobs == 0 and total .. " máy đã thẳng hàng" or "mới xếp được " .. moved .. " máy"
 end
-function Do.buildStop(text)    S.build, S.buildStop = nil, text
-    S.shout = "Ngừng ráp máy: " .. text .. ". Tắt rồi bật lại công tắc để thử tiếp."
+-- lost = mua roi ma khong thay hang / khong mua duoc: khong tu thu lai, keo mat tien lan nua.
+function Do.buildStop(text, lost)
+    S.build, S.buildStop = nil, text
+    S.stops = (S.stops or 0) + 1
+    S.stopTill = not lost and S.seatOk and S.stops < 4 and os.clock() + 600 or nil
+    S.shout = "Ngừng ráp máy: " .. text .. (S.stopTill and ". 10 phút nữa tự thử lại." or ". Tắt rồi bật lại công tắc để thử tiếp.")
     log("ngung rap may, xem ly do tren menu")
 end
 function Do.build()
     if not ON.build then
-        S.build, S.buildStop, S.saving = nil, nil, false
+        S.build, S.buildStop, S.saving, S.stops = nil, nil, false, 0
         return
+    end
+    if S.buildStop and S.stopTill and os.clock() > S.stopTill then
+        log("thu rap may lai sau khi ngung")
+        S.buildStop, S.stopTill = nil, nil
     end
     if S.buildStop or not ready("build") or not U.free() then
         return
@@ -2730,12 +2743,12 @@ function Do.build()
                 else
                     b.errors = b.errors + 1
                     if b.errors >= 12 then
-                        return Do.buildStop("không mua được " .. id)
+                        return Do.buildStop("không mua được " .. id, true)
                     end
                     return
                 end
             elseif os.clock() - b.bought[id] > 240 then     -- khong mua lai lan hai: co the hang da toi ma hub khong nhan ra
-                return Do.buildStop("đã mua " .. id .. " mà 4 phút chưa thấy hàng")
+                return Do.buildStop("đã mua " .. id .. " mà 4 phút chưa thấy hàng", true)
             end
         end
     end
@@ -2778,7 +2791,15 @@ function Do.build()
         end
         local item = (Do.stock()[e.id] or {})[1]
         if item and item:GetAttribute("Kind") == "Box" then
-            item = Do.unbox(item, e.id)
+            local box = item
+            item = Do.unbox(box, e.id)
+            b.again = b.again or {}
+            if not item and (S.deadBox or {})[box:GetAttribute("Uid")] and not b.again[e.id] then      -- thung ket: cho mua bu dung mot lan
+                b.again[e.id], b.bought[e.id] = true, nil
+                U.tele(back)
+                rest("build", 2)
+                return
+            end
         end
         if not item or not Do.uncover(item) then
             return fail("không lấy được " .. e.id)
@@ -2799,6 +2820,7 @@ function Do.build()
     S.seatOk = true
     if trial then
         log("rap thu mon dau tien duoc, mua not phan con lai")
+        b.bought = {}       -- mon thu co the cung loai voi mon con thieu (dan do dang thieu 4 thanh RAM)
         rest("build", 1)
         return
     end
