@@ -1,0 +1,10 @@
+# Kho nay cong khai: chan het, chi mo dung file phat hanh.
+# Ghi chu, CLAUDE.md va tools co duong dan may rieng nen khong dua len.
+/*
+!/.gitignore
+!/PullASeed/
+/PullASeed/*
+!/PullASeed/PullASeed.lua
+!/PullASeed/tools/
+/PullASeed/tools/*
+!/PullASeed/tools/README_phat_hanh.md
