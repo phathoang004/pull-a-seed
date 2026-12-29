@@ -3,9 +3,9 @@
 --
 -- Moi hanh dong di qua RemoteFunction "RF/<Ten>" trong ReplicatedStorage.Shared.RBXUtil.Net, tra ve ok, ma, chu
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
--- Viet tu dump 29/12/2026, CHUA do trong game: xem BUILDANAI_NOTES.md muc "Chua do".
+-- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.1"
+local VERSION = "0.2"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -40,6 +40,7 @@ local Cfg = {
     jobPct = 50,            -- tho dien: chi goi khi gia khong qua tung nay % tien
     santaPct = 50,          -- mon cua Santa: chi mua khi gia khong qua tung nay % tien
     santaKind = "card",     -- card = chi card giang sinh | deal = ca do giam gia | all = moi thu
+    upPct = 50,             -- nang card: chi mua khi gia khong qua tung nay % tien
     workEvery = 3,          -- xuong Santa: ra ngoai roi thi tung nay phut quay lai mot lan
     workWait = 45,          -- xuong Santa: chiu cho toi da tung nay giay de mua mon loi hon
 }
@@ -58,6 +59,7 @@ local ON = {
     flat = false,
     sell = false,           -- ban la mat do: mac dinh tat
     job = false,            -- goi tho dien ton tien va lam ban lo dien trong luc lam
+    upgrade = false,        -- mua va lap card: chuoi lap chua do trong game, nguoi dung tu bat
     work = true,            -- xuong Santa dung tien rieng (Cheer), khong dung tien nha
     workStay = false,
     santa = false,          -- tieu tien that cua nha: nguoi dung tu bat
@@ -71,6 +73,7 @@ local ON = {
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local CollectionService = game:GetService("CollectionService")
+local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local LP = Players.LocalPlayer
@@ -338,6 +341,7 @@ function Work.leave()
     while Mod.WorkCtl.State() ~= "Out" and os.clock() - t0 < 20 and alive() do
         task.wait(0.25)
     end
+    task.wait(1)        -- server dua nhan vat ve nha cham hon trang thai (log 29/12 17:10:06 "Too far away")
 end
 -- Diem dung trong phong, toa do goc la cho cua minh (WorkshopWorld.Slots). Server chi nhan trong 24 studs.
 function Work.stand(p)
@@ -424,9 +428,7 @@ end
 local WORK_NAME = { Ring = "rung chuông", Sock = "mở tất quà", Set = "đặt máy", Answer = "trả lời thư", Hire = "thuê yêu tinh", Order = "mua máy",
     Level = "nâng máy" }
 function Work.act(job)
-    if Work.inside() then
-        Work.stand(job.at)
-    end
+    Work.stand(job.at)
     local ok, code, text = U.call("WorkshopIntent", table.unpack(job, 1, 3))
     if ok then
         S.status = "xưởng Santa: " .. WORK_NAME[job[1]]
@@ -439,8 +441,6 @@ function Work.act(job)
         end
     elseif code == "Busy" then
         task.wait(1)
-    elseif code == "Far" and not Work.inside() then
-        S.workFar = true        -- server doi dung trong xuong: tu lan sau vao han roi lam
     else
         rest(job.key, 20)
         log("xuong:", job[1], job[2], "tu choi:", U.why(code, text))
@@ -458,15 +458,14 @@ function Work.run()
         rest("work", 60)
         return
     end
-    local fresh = v.Fresh
-    if not fresh and not Work.next(v) and not (ON.workStay and not Work.inside()) then
+    if not v.Fresh and not Work.next(v) and not (ON.workStay and not Work.inside()) then
         if Work.inside() and not ON.workStay and ready("workIn") then
             Work.leave()
             rest("work", Cfg.workEvery * 60)
         end
         return
     end
-    if (fresh or S.workFar or ON.workStay) and not Work.inside() then
+    if not Work.inside() then       -- dung ngoai thi server tra NotIn (do 29/12)
         S.status = "vào xưởng Santa"
         if not Work.enter() then
             rest("work", 120)
@@ -478,14 +477,11 @@ function Work.run()
     local t0 = os.clock()
     while alive() and ON.farm and ON.work and os.clock() - t0 < 30 and (U.attr("Glitch") or "") == "" do
         v = Work.view()
-        local job = v and Work.next(v)
+        local job = v and Work.inside() and Work.next(v)
         if not job then
             break
         end
         Work.act(job)
-        if S.workFar and not Work.inside() then
-            break
-        end
         task.wait(0.25)
     end
 end
@@ -504,8 +500,17 @@ function Do.near(model, name, ...)
     Work.leave()
     local r = U.hrp()
     local back = r and r.Position
-    if back and U.tele(model:GetPivot().Position + Vector3.new(0, 3, 4)) then
+    for _ = 1, 3 do
+        if not back or not U.tele(model:GetPivot().Position + Vector3.new(0, 3, 4)) then
+            break
+        end
         ok, code, text = U.call(name, ...)
+        if ok or (code ~= "TooFar" and code ~= "Far") then
+            break
+        end
+        task.wait(1)
+    end
+    if back then
         U.tele(back)
     end
     return ok, code, text
@@ -729,18 +734,260 @@ function Do.boxes()
     local done = 0
     for _, m in ipairs(U.parts(function(x) return x:GetAttribute("Kind") == "Box" and x:GetAttribute("State") == "Loose" and x:GetAttribute("Flat") ~= true end)) do
         local uid = m:GetAttribute("Uid")
-        local verb = m:GetAttribute("Open") ~= true and ON.openBox and "OpenBox" or m:GetAttribute("Open") == true and ON.flat and "Flatten" or nil
+        -- Den trang tri, cuon cap: phai mang toi tuong / dau day moi mo duoc (Handling.lua DecorBox, FiberDrum).
+        local inner = Machine.Part(tostring(m:GetAttribute("Contains")))
+        local sealed = inner and (inner.Kind == "Decor" or inner.Kind == "Fiber" or inner.Kind == "Furnish")
+        local verb = m:GetAttribute("Open") ~= true and ON.openBox and not sealed and "OpenBox" or m:GetAttribute("Open") == true and ON.flat and "Flatten" or nil
         if verb and not covered[uid] and done < 4 and ready("box" .. uid) then
             done = done + 1
             rest("box" .. uid, 120)
             local ok, code, text = Do.near(m, "PartIntent", verb, uid)
+            if code == "TooFar" then
+                rest("box" .. uid, 15)
+            end
             log(verb == "OpenBox" and "mo thung" or "gap thung", tostring(m:GetAttribute("Contains") or m:GetAttribute("PartId")) .. ":", ok and "xong" or U.why(code, text))
         end
     end
 end
 
+-- NANG CARD. May cua minh doc tu attribute MachineJson; thu lap bang chinh ham cua game (Machine.Seat / Compute) roi moi lam that.
+function Do.cases()
+    local list = {}
+    for _, m in ipairs(U.parts(function(x) return x:GetAttribute("Kind") == "Case" and type(x:GetAttribute("MachineJson")) == "string" end)) do
+        local ok, machine = pcall(function() return Machine.Deserialise(HttpService:JSONDecode(m:GetAttribute("MachineJson"))) end)
+        if ok and type(machine) == "table" and machine.Case then
+            table.insert(list, { model = m, uid = m:GetAttribute("Uid"), machine = machine, on = m:GetAttribute("Running") == true })
+        end
+    end
+    return list
+end
+-- Watt con du tren mach dang tai it cho nhat. Chua lan duoc day de biet may nam o mach nao, nen lay muc chat nhat.
+function Do.spareWatts()
+    local spare = math.huge
+    for _, p in ipairs(Do.panels()) do
+        for name, watts in pairs(p:GetAttributes()) do
+            local id = string.match(name, "^Breaker(%d+)Watts$")
+            local cap = id and tonumber(p:GetAttribute("Breaker" .. id .. "Capacity")) or 0
+            if id and cap > 0 and (tonumber(watts) or 0) > 0 then
+                spare = math.min(spare, cap - watts)
+            end
+        end
+    end
+    return spare
+end
+function Do.earn(compute)
+    local tr = U.train()
+    return tonumber(Training.Rates(tr, { Compute = compute, DealTF = Deals.Total(Deals.Read(U.save().Deals).Active) }).IncomePerMinute) or 0
+end
+-- Card co san (roi hoac trong thung) duoc xet truoc; khong co cai nao hon thi moi xet card o cua hang.
+function Do.plan()
+    local cases, spare, own, shop = Do.cases(), Do.spareWatts(), {}, {}
+    for _, m in ipairs(U.parts(function(x) return x:GetAttribute("State") == "Loose" end)) do
+        local box = m:GetAttribute("Kind") == "Box"
+        local id = m:GetAttribute(box and "Contains" or "PartId")
+        local part = type(id) == "string" and Machine.Part(id)
+        if part and part.Kind == "Gpu" and not (box and (m:GetAttribute("Open") == true or m:GetAttribute("Flat") == true)) then
+            if not own[id] or own[id].box and not box then
+                own[id] = { id = id, item = m, box = box }
+            end
+        end
+    end
+    local ctx = U.shopCtx()
+    for _, group in ipairs(Economy.Catalogue(ctx)) do
+        for _, item in ipairs(group.Id == "Gpu" and group.Items or {}) do
+            if type(item.Price) == "number" and not own[item.Id] and Economy.CanBuy(item.Id, 1, ctx) then
+                shop[item.Id] = { id = item.Id, price = item.Price }
+            end
+        end
+    end
+    local now = U.num("SiteCompute")
+    local base, why = Do.earn(now), nil
+    local function best(cards)
+        local top
+        for id, card in pairs(cards) do
+            for _, c in ipairs(cases) do
+                local function try(machine, path, old)
+                    local new = c.on and Machine.Seat(machine, path, id)
+                    if not new then
+                        return
+                    end
+                    local gain = (Machine.Compute(new)) - (Machine.Compute(c.machine))
+                    local watts = (Machine.Draw(new)) - (Machine.Draw(c.machine))
+                    if gain <= 0 or top and gain <= top.gain then
+                        return
+                    end
+                    local sum = Machine.Summary(new)
+                    if sum.Draw > sum.PsuCapacity then
+                        why = "nguồn của máy quá yếu cho " .. Machine.Part(id).Name
+                    elseif watts > spare then
+                        why = "mạch điện gần quá tải, chưa lắp thêm " .. Machine.Part(id).Name .. " được"
+                    else
+                        top = { id = id, name = Machine.Part(id).Name, item = card.item, box = card.box, price = card.price, case = c, path = path, old = old, gain = gain }
+                    end
+                end
+                local free = Machine.FindSocket(c.machine, id)
+                if free then
+                    try(c.machine, free, nil)
+                else
+                    for _, s in ipairs(Machine.Sockets(c.machine)) do
+                        if s.Kind == "Gpu" and s.Part then
+                            local without = Machine.Remove(c.machine, s.Path)
+                            if without then
+                                try(without, s.Path, s.Path)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return top
+    end
+    local p = best(own) or best(shop)
+    if p then
+        p.money = Do.earn(now + p.gain) - base
+    end
+    return p, why
+end
+-- Lap mot card: mo thung, thao card cu dat xuong canh card moi, cam card moi, gan vao may. In tung buoc vi chuoi nay chua do.
+-- Gan khong duoc thi gan lai card cu.
+function Do.install(p)
+    if not U.free() then
+        return false
+    end
+    Work.leave()
+    local r = U.hrp()
+    local back = r and r.Position
+    if not back then
+        return false
+    end
+    S.status = "lắp " .. p.name
+    local caseAt = p.case.model:GetPivot().Position
+    local function go(pos)
+        return U.tele(pos + Vector3.new(0, 3, 4))
+    end
+    local function step(name, ...)
+        local ok, code, text = U.call("PartIntent", ...)
+        log("lap card, " .. name .. ":", ok and "xong" or tostring(code) .. " " .. U.why(code, text))
+        return ok
+    end
+    local function drop(uid, near)
+        for _, d in ipairs({ { 2, 0 }, { -2, 0 }, { 0, 2 }, { 0, -2 }, { 3, 3 }, { -3, -3 } }) do
+            if step("dat xuong", "PutDown", uid, near + Vector3.new(d[1], 0, d[2])) then
+                return true
+            end
+        end
+        return false
+    end
+    local function run()
+        local item = p.item
+        if p.box then
+            if not go(item:GetPivot().Position) or not step("mo thung", "OpenBox", item:GetAttribute("Uid")) then
+                return false
+            end
+            local t0 = os.clock()
+            item = nil
+            while not item and os.clock() - t0 < 6 do
+                task.wait(0.5)
+                item = U.parts(function(x) return x:GetAttribute("PartId") == p.id and x:GetAttribute("State") == "Loose" and x:GetAttribute("Kind") ~= "Box" end)[1]
+            end
+            if not item then
+                log("lap card: mo thung roi ma khong thay card")
+                return false
+            end
+        end
+        local uid, itemAt = item:GetAttribute("Uid"), item:GetPivot()
+        local old = p.old and U.parts(function(x) return x:GetAttribute("State") == "Seated" and x:GetAttribute("Machine") == p.case.uid and x:GetAttribute("Socket") == p.old end)[1]
+        local oldUid = old and old:GetAttribute("Uid")
+        if p.old then
+            if not oldUid then
+                log("lap card: khong thay card cu trong may")
+                return false
+            end
+            if not go(caseAt) or not step("thao card cu", "Take", oldUid) then
+                return false
+            end
+            go(itemAt.Position)
+            if not drop(oldUid, itemAt) then
+                go(caseAt)
+                step("gan lai card cu", "Seat", oldUid, p.case.uid, p.path)
+                return false
+            end
+        end
+        go(itemAt.Position)
+        local held = step("cam card moi", "Take", uid)
+        go(caseAt)
+        if held and step("gan vao may", "Seat", uid, p.case.uid, p.path) then
+            return true
+        end
+        if held then
+            go(itemAt.Position)
+            held = not step("tra card moi ve cho cu", "PutDown", uid, itemAt)
+        end
+        if oldUid and not held then
+            go(old:GetPivot().Position)
+            if step("cam lai card cu", "Take", oldUid) then
+                go(caseAt)
+                step("gan lai card cu", "Seat", oldUid, p.case.uid, p.path)
+            end
+        end
+        return false
+    end
+    local before = U.num("SiteCompute")
+    local fine, done = pcall(run)
+    U.tele(back)
+    if not fine then
+        log("loi lap card: " .. tostring(done))
+    end
+    done = fine and done == true
+    S.upFail, S.waitCard = not done, nil
+    rest("upgrade", done and 40 or 900)
+    if done then
+        S.cards = (S.cards or 0) + 1
+        task.delay(35, function()       -- may tat thi hub bat lai sau 20 giay
+            if alive() then
+                log(string.format("sau khi lap %s: %.0f -> %.0f TF", p.name, before, U.num("SiteCompute")))
+            end
+        end)
+    else
+        S.shout = "Chưa tự lắp được card. Kiểm tra máy và card giúp hub nhé."
+    end
+    return done
+end
+-- once: bam nut. Tu dong thi mua tung card mot, va thoi mua khi lan lap gan nhat hong hoac card truoc chua lap xong.
+function Do.upgrade(once)
+    if not once and (not ON.upgrade or not ready("upgrade")) then
+        return
+    end
+    rest("upgrade", 15)
+    local p, why = Do.plan()
+    if not p then
+        if once then
+            log("chua co card nao dang nang" .. (why and " (xem ly do o tab Shop)" or ""))
+        end
+        return
+    end
+    if p.item then
+        log("lap " .. p.name .. (p.old and " thay card yeu hon" or " vao khe trong") .. string.format(": du kien +%.0f TF", p.gain))
+        Do.install(p)
+        return
+    end
+    if S.waitCard or #(U.save().Economy.Orders or {}) > 0 then
+        if once then
+            log("card da mua chua giao toi, doi them")
+        end
+        return
+    end
+    if not once and (S.upFail or p.price > U.cash() * Cfg.upPct / 100 or p.money <= 0 or p.price / p.money > 120) then
+        return
+    end
+    local ok, code, text = U.call("ShopIntent", "Buy", p.id, 1)
+    log("mua " .. p.name .. " " .. U.money(p.price) .. ":", ok and "xong, doi giao" or U.why(code, text))
+    S.waitCard = ok or nil
+    rest("upgrade", 30)
+end
+
 -- Luat ban lay tu SellList cua game; hub loc them: khong ban vo may, khong ban do con trong thung,
--- khong ban card manh hon card yeu nhat dang lap (co the nguoi choi mua ve de thay).
+-- khong ban card manh hon card yeu nhat dang lap, khong ban card con khe trong de lap.
 local SNAP = { "Owner", "Uid", "PartId", "Kind", "State", "Running", "Machine", "Bay", "Rail", "Contains", "Open", "Flat", "On", "Intent", "Sells",
     "Cable", "End", "Port", "Mounted", "Cords", "Count", "Content", "Look", "Locked", "LockedIn" }
 function Do.sellList()
@@ -769,11 +1016,19 @@ function Do.sellList()
         Price = function(id) return Economy.SellPrice(id) end,
         Place = function() return 1, 1 end,
     }).Rows
-    local uids, total = {}, 0
+    local uids, total, cases = {}, 0, Do.cases()
+    local function fits(id)
+        for _, c in ipairs(cases) do
+            if Machine.FindSocket(c.machine, id) then
+                return true
+            end
+        end
+        return false
+    end
     for _, row in ipairs(rows) do
         local part = Machine.Part(row.Id)
         local strong = part.Kind == "Gpu" and (not weakest or (tonumber(part.Compute) or 0) > weakest)
-        if part.Kind == Cfg.sellKind and not strong and row.Each > 0 then
+        if part.Kind == Cfg.sellKind and not strong and row.Each > 0 and not (part.Kind == "Gpu" and fits(row.Id)) then
             for _, uid in ipairs(row.Ready) do
                 if byUid[uid].Kind ~= "Box" and #uids < 100 then
                     table.insert(uids, uid)
@@ -790,9 +1045,20 @@ function Do.sell()
         return false
     end
     local ok, r, text = U.call("ShopIntent", "SellMany", uids)
-    local n = type(r) == "table" and tonumber(r.Sold) or 0
+    -- Sold la bang { [uid] = gia }, khong phai con so (Store_Sell:1250-1330).
+    local n, got = 0, 0
+    if type(r) == "table" and type(r.Sold) == "table" then
+        for _, price in pairs(r.Sold) do
+            n = n + 1
+            got = got + (tonumber(price) or 0)
+        end
+    end
     S.sold = S.sold + n
-    log("ban " .. Cfg.sellKind .. " roi:", ok and n .. "/" .. #uids .. " mon, ~" .. U.money(total) or U.why(r, text))
+    log("ban " .. Cfg.sellKind .. " roi:", ok and n .. "/" .. #uids .. " mon, +" .. U.money(got) or U.why(r, text))
+    local no = type(r) == "table" and type(r.Refused) == "table" and r.Refused[1]
+    if type(no) == "table" then
+        log("ban khong duoc:", U.why(no.Code, no.Text))
+    end
     return ok
 end
 
@@ -944,12 +1210,16 @@ end
 
 -- Moi viec co the di chuyen nhan vat nam chung MOT vong, de hai viec khong giat nhau. Moi viec loi rieng.
 every("viec", 0.5, function()
+    if S.wantUp then        -- nut "Lap card": chay trong vong nay de khong giat nhau voi viec khac
+        S.wantUp = nil
+        Do.upgrade(true)
+    end
     if not ON.farm then
         S.status = "chờ bật FARM"
         return
     end
     S.status = Work.inside() and "trong xưởng Santa" or "đang theo dõi"
-    for _, name in ipairs({ "glitch", "breakers", "power", "train", "deals", "boxes", "autoJob", "santa" }) do
+    for _, name in ipairs({ "glitch", "breakers", "power", "train", "deals", "upgrade", "boxes", "autoJob", "santa" }) do
         local ok, err = pcall(Do[name])
         if not ok and S["err" .. name] ~= tostring(err) then
             S["err" .. name] = tostring(err)
@@ -1406,9 +1676,15 @@ end
 -- Nut bam: chay o luong rieng de khong treo menu. double = phai bam hai lan, dung cho viec mat tien / mat do.
 local function button(box, text, fn, double, tip)
     regain()
+    local busy = false      -- bam lien tay khong duoc chay hai ban cung luc (log 29/12: moi code gui hai lan)
     box:AddButton({ Text = text, DoubleClick = double == true, Tooltip = tip, Func = function()
+        if busy then
+            return
+        end
+        busy = true
         task.spawn(function()
             local ok, err = pcall(fn)
+            busy = false
             if not ok then
                 log("loi nut " .. text .. ": " .. tostring(err))
             end
@@ -1430,6 +1706,7 @@ section("Tong quan", function()
     local n = tabs.home:AddRightGroupbox("Công ty của bạn", "coins")
     label(n, "money")
     label(n, "count")
+    label(n, "advice")
     local w = tabs.home:AddRightGroupbox("Xưởng Santa", "snowflake")
     label(w, "work")
     local i = tabs.home:AddRightGroupbox("ZoneHub Info", "info")
@@ -1519,6 +1796,13 @@ section("Shop", function()
         end
     end, true, "Chỉ bán món nằm rời ngoài thùng. Không bán món đã khóa, vỏ máy, hay card mạnh hơn card đang lắp.")
     toggle(s, "BAISell", "Tự bán mỗi phút", "sell", "CẨN THẬN: bán là mất đồ. Chỉ bán loại đang chọn ở trên.")
+
+    local u = tabs.shop:AddRightGroupbox("Nâng card (thử nghiệm)", "cpu")
+    label(u, "up")
+    button(u, "Lắp hoặc mua card tốt nhất (bấm 2 lần)", function() S.wantUp = true end, true,
+        "Có card mạnh hơn trong nhà thì lắp. Không có thì mua một cái, giao tới rồi bấm lần nữa để lắp.")
+    toggle(u, "BAIUp", "Tự nâng card", "upgrade", "Cần bật FARM. Mua từng card một; lắp hỏng thì ngừng mua.")
+    slider(u, "BAIUpPct", "Chi tối đa mỗi card", "upPct", 5, 100, "% số tiền")
 
     local c = tabs.shop:AddRightGroupbox("Thợ điện", "plug")
     label(c, "job")
@@ -1641,6 +1925,18 @@ every("menu", 0.5, function()
     text.job = busy and paint("info", "Thợ đang làm: " .. tostring(busy)) or list[1] and "Kế tiếp: " .. list[1].Name .. " " .. paint("money", "$" .. U.money(list[1].Price))
         or paint("dim", "Không còn việc ở nhà này")
     local tier, price = Do.nextHome()
+    if ready("upText") then
+        rest("upText", 5)
+        local p, why = Do.plan()
+        if p then
+            S.upText = (p.item and (p.old and "Có sẵn, nên thay vào: " or "Có sẵn, còn khe trống: ") or "Nên mua: ") .. bold(p.name)
+                .. (p.price and " " .. paint("money", "$" .. U.money(p.price)) or "") .. "\n" .. paint("good", string.format("+%.0f TF, +$%s/phút", p.gain, U.money(p.money)))
+        else
+            S.upText = paint(why and "bad" or "dim", why and "Chưa nâng được: " .. why or "Card đang dùng đã tốt nhất ở nhà này")
+        end
+    end
+    text.up = S.upText
+    text.advice = tier and U.cash() >= price * 1.2 and paint("info", "Đủ tiền chuyển lên " .. tier .. ": mở card mạnh hơn (tab Shop)") or S.upText
     text.house = "Đang ở: " .. U.tier() .. "\n" .. (tier and "Kế tiếp: " .. tier .. " " .. paint("money", "$" .. U.money(price)) or paint("dim", "Đã là nhà lớn nhất ở phố"))
     if Mod.Santa then
         local now = Mod.Santa.Now(U.now(), workspace:GetAttribute("SantaClock"))

@@ -1,9 +1,9 @@
-# ZoneHub - Build an AI (bản thử nghiệm 0.1)
+# ZoneHub - Build an AI (bản thử nghiệm 0.2)
 
 Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
 
 > **Lưu ý:** dùng script là trái luật Roblox, tài khoản có thể bị khóa. Nên dùng acc phụ.
-> Bản 0.1 mới kiểm tra bằng mô phỏng, chưa thử trong game thật.
+> Bản 0.2 đã chạy thử vài phút trong game. Riêng phần nâng card chưa thử trong game thật.
 
 ## Cách chạy
 
@@ -32,6 +32,7 @@ Thùng quà hằng ngày, Frost Pass và chống AFK chạy cả khi FARM tắt.
 | Chức năng | Ở tab | Lưu ý |
 |---|---|---|
 | Mua đồ của Santa | Event | Dùng tiền của công ty |
+| Tự nâng card (thử nghiệm) | Shop | Tốn tiền: mua từng card một rồi lắp thay card yếu nhất |
 | Tự gọi thợ điện | Shop | Tốn tiền |
 | Tự bán linh kiện rời | Shop | Bán là mất đồ |
 | Tự mở thùng, gấp thùng | Farm | Đồ trong thùng nằm ra sàn |
@@ -39,7 +40,7 @@ Thùng quà hằng ngày, Frost Pass và chống AFK chạy cả khi FARM tắt.
 ## Chưa làm được
 
 - Dây điện bị lỏng lúc thi: script chỉ đưa bạn tới nơi, bạn tự cắm lại.
-- Lắp máy và nối dây: bạn tự làm.
+- Ráp máy mới, thay RAM, thay nguồn và nối dây: bạn tự làm.
 
 ## Báo lỗi
 
