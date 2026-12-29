@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.9"
+local VERSION = "0.9.1"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -994,6 +994,22 @@ function Do.wirePlan()
         end
         return best, short, full
     end
+    -- Router kin cong ma tu chua co mang (tu chi noi duoc vao router): doi dau router cua mot may sang bo chia mang.
+    local function yield()
+        for _, w in ipairs(pairsOf) do
+            for _, e in ipairs({ { w.a, w.b }, { w.b, w.a } }) do
+                local h, far = Do.hostOf(net, e[1]), Do.hostOf(net, e[2])
+                if w.type == "Net" and h and far and h:GetAttribute("HostKind") == "Router" and far:GetAttribute("HostKind") == "Machine" then
+                    for _, p in ipairs(sources) do
+                        if p.type == "Net" and not p.plug and p.host:GetAttribute("HostKind") == "NetSwitch" and (p.at - e[2]:GetPivot().Position).Magnitude <= w.len - 0.3 then
+                            return { key = "freenet", type = "Net", source = { e[1], p } }
+                        end
+                    end
+                end
+            end
+        end
+        return nil
+    end
     for _, c in ipairs(cases) do
         if c.switch or (Machine.Compute(c.machine)) > 0 and c.model:GetAttribute("State") == "Loose" and Do.isNode(c.model) == (c.model:GetAttribute("Rail") ~= nil)
             and not (S.build and S.build.uid == c.uid) then
@@ -1006,6 +1022,14 @@ function Do.wirePlan()
                 if sink.role == "Sink" and sink.name ~= "Up2" and (sink.type == "Power" or sink.type == "Net" or sink.type == "Power208" and sink.name == "PduIn") then
                     local plug = sink.plug and net.plugs[sink.plug]
                     local far = plug and Do.other(plug)
+                    if sink.name == "Up1" and not (far and far:GetAttribute("State") == "Plugged") and not pick(sink, 1e9, 0) then
+                        local job = ready("freenet") and yield()
+                        if job then
+                            log("router kin cong: doi mot may sang bo chia mang de nhuong cong cho tu")
+                            return job
+                        end
+                        S.rackWhy = "router hết cổng mạng cho tủ, cần bộ chia mạng còn cổng trống"
+                    end
                     if sink.type == "Power" and not home and (not plug or far and loose(far)) and not pick(sink, 1e9, draw) then
                         need, S.needPower = true, true
                     elseif sink.type == "Net" and not home and not plug and not c.switch and not pick(sink, 1e9, 0) then
