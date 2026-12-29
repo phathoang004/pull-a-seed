@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.17"
+local VERSION = "0.18"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -2254,7 +2254,7 @@ function Do.gap(net, stock, price, byKind, budget, heat)
     for _, c in ipairs(Do.cases()) do
         local m = c.model
         local have = m:GetAttribute("PartId") == Do.AIR.case and m:GetAttribute("Rail") and m:GetAttribute("Locked") ~= true
-            and (S.tries["gap" .. c.uid] or 0) < 2 and (Machine.Summary(c.machine).Count.Gpu or 0) or 0
+            and ((S.tries["gap" .. c.uid] or 0) < 2 or os.clock() - (S.tries["gapAt" .. c.uid] or os.clock()) > 1800) and (Machine.Summary(c.machine).Count.Gpu or 0) or 0
         local id = have > 0 and have < Do.AIR.slots and Do.circuit(net, c)
         if id and not net.dead[id] then
             cards = cards or Do.cards(Do.AIR, stock, price, byKind)
@@ -2594,14 +2594,32 @@ end
 function Do.common(c)       -- may thuong, du mon, khong khoa. Card gioi han thi Do.dismiss thao ra giu lai; mon gioi han khac (vo, nguon...) thi de yen ca may
     local case = Machine.Part(tostring(c.model:GetAttribute("PartId")))
     local fine = not (case and case.Exclusive) and c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail") and not Do.isNode(c.model) and Do.boots(c.machine)
-        and c.model:GetAttribute("Locked") ~= true and (c.model:GetAttribute("LockedIn") or "") == ""
+        and c.model:GetAttribute("Locked") ~= true
     for _, s in ipairs(fine and Machine.Sockets(c.machine) or {}) do
         local part = s.Part and Machine.Part(s.Part.Id)
         if part and part.Exclusive and part.Kind ~= "Gpu" then
             fine = false
         end
     end
+    -- LockedIn = trong may co mon bi khoa (game tu khoa do tu thung mua le, B_SellLock:2). Chi la card thi thao ra giu lai duoc.
+    if fine and (c.model:GetAttribute("LockedIn") or "") ~= "" then
+        local keep = Do.keepsakes(c)
+        fine = #keep > 0
+        for _, k in ipairs(keep) do
+            fine = fine and k.part.Kind == "Gpu"
+        end
+    end
     return fine
+end
+function Do.keepsakes(c)        -- mon trong may khong duoc ban theo: do gioi han hoac do bi khoa
+    local list = {}
+    for _, x in ipairs(U.parts(function(m) return m:GetAttribute("State") == "Seated" and m:GetAttribute("Machine") == c.uid end)) do
+        local part = Machine.Part(tostring(x:GetAttribute("PartId")))
+        if part and (part.Exclusive or x:GetAttribute("Locked") == true) then
+            table.insert(list, { model = x, part = part })
+        end
+    end
+    return list
 end
 function Do.retire()
     if not (ON.swapOld and ON.build) or not ready("retire") or not U.free() or S.build or S.held or S.rowUndo or not Mod.Rack then
@@ -2731,10 +2749,23 @@ function Do.pull(plug, p, around, stand)
             U.tele(other:GetPivot().Position + Vector3.new(0, 3, 1))
             Do.part("dat dau day canh dau kia", nil, "PutDown", uid, other:GetPivot() + Vector3.new(0.8, 0, 0))
         else        -- day ngan, dau kia dang cam: dat ngay duoi chan cong
-            local hit = Mod.Handling.Drop(p.at, 14, { plug })
+            local hit, body = Mod.Handling.Drop(p.at, 14, { plug }), Mod.Handling.RootOf(plug)
+            local far, len = other and other:GetPivot().Position, tonumber(plug:GetAttribute("Length") or plug.Parent:GetAttribute("Length")) or 4
+            local sent = 0
             U.tele(stand)
-            if hit then
-                Do.part("dat dau day duoi chan cong", nil, "PutDown", uid, CFrame.new(hit.Position + Vector3.new(0, 0.1, 0)))
+            -- Do 30/12 01:50: day Patch dai 4, cac cho cach 3 stud tro len deu TooShort, ngay chan cong thi vuong. Do tung cho con trong trong tam day.
+            for _, dist in ipairs(hit and body and { 0, 0.6, 1.2, 1.8, 2.4 } or {}) do
+                for i = 0, dist > 0 and 7 or 0 do
+                    local at = hit.Position + Vector3.new(math.cos(i * math.pi / 4) * dist, body.Size.Y / 2, math.sin(i * math.pi / 4) * dist)
+                    local spot = sent < 8 and not down() and (not far or (at - far).Magnitude <= len - 0.2) and Mod.Handling.Settle(CFrame.new(at), body.Size, { plug })
+                    if spot then
+                        sent = sent + 1
+                        Do.part("dat dau day duoi chan cong", nil, "PutDown", uid, spot)
+                    end
+                end
+            end
+            if sent == 0 then
+                log(string.format("day ngan: khong co cho dat trong tam %.1f stud, san cach dau kia %.1f", len, hit and far and (hit.Position - far).Magnitude or -1))
             end
         end
     end
@@ -2752,12 +2783,8 @@ function Do.pull(plug, p, around, stand)
     end
     return false, "Cord", "dau day van chua roi khoi tay hoac khoi may"
 end
-function Do.eject(c, path, part)        -- thao mot card gioi han khoi may sap ban, de nam lai trong nha
-    local card = U.parts(function(x) return x:GetAttribute("State") == "Seated" and x:GetAttribute("Machine") == c.uid and x:GetAttribute("Socket") == path end)[1]
-    local at = c.model:GetPivot().Position
-    if not card then
-        return false
-    end
+function Do.eject(c, card, part)        -- thao mot card gioi han hoac bi khoa khoi may sap ban, de nam lai trong nha
+    local at, path = c.model:GetPivot().Position, card:GetAttribute("Socket")
     Do.go(at)
     if not Do.part("thao card gioi han " .. tostring(part.Name), at, "Take", card:GetAttribute("Uid")) then
         return false
@@ -2775,7 +2802,7 @@ function Do.unrack(c)
     if not shelf then
         return false
     end
-    S.tries["gap" .. c.uid] = (S.tries["gap" .. c.uid] or 0) + 1
+    S.tries["gap" .. c.uid], S.tries["gapAt" .. c.uid] = (S.tries["gap" .. c.uid] or 0) + 1, os.clock()
     local uid = shelf:GetAttribute("Uid")
     local rear, front = (shelf:GetPivot() * CFrame.new(0, 0, -4)).Position, (shelf:GetPivot() * CFrame.new(0, 0, 5)).Position
     local ok, code, text = Do.off(c)
@@ -2839,7 +2866,14 @@ function Do.clearDrop(net, load, shed)
         end
     end
     if not best then
-        return false
+        for _, d in pairs(drops) do
+            for _, c in ipairs(d.keep and d.rigs or {}) do
+                if not Do.common(c) then
+                    S.retireText = "không dọn được ổ điện: " .. tostring(Machine.Part(c.model:GetAttribute("PartId")).Name) .. " đang bị khóa hoặc có đồ giới hạn"
+                end
+            end
+        end
+        return S.retireText ~= nil
     end
     if #best.rigs > 0 then
         -- Do 30/12: mot N4 day card an 2.119-2.124 W, cho 1.600 TF, gia khoang 132.000.
@@ -2911,17 +2945,17 @@ function Do.dismiss(c, net, port)
             cords = cords + (ok and 1 or 0)
         end
     end
-    for _, s in ipairs(ok and Machine.Sockets(c.machine) or {}) do
-        local part = s.Part and Machine.Part(s.Part.Id)
-        if ok and part and part.Exclusive and not Do.eject(c, s.Path, part) then
+    for _, k in ipairs(ok and Do.keepsakes(c) or {}) do
+        if ok and not Do.eject(c, k.model, k.part) then
             ok, code, text = false, "Card", "chua thao duoc card gioi han"
         end
     end
-    for _, x in ipairs(ok and U.parts(function(m) return m:GetAttribute("State") == "Seated" and m:GetAttribute("Machine") == c.uid end) or {}) do     -- chot cuoi: con do gioi han trong may thi khong ban
-        local part = Machine.Part(tostring(x:GetAttribute("PartId")))
-        if part and part.Exclusive then
-            ok, code, text = false, "Card", "trong may con do gioi han"
-        end
+    local t0 = os.clock()
+    while ok and (#Do.keepsakes(c) > 0 or (c.model:GetAttribute("LockedIn") or "") ~= "") and os.clock() - t0 < 4 do
+        task.wait(0.3)
+    end
+    if ok and (#Do.keepsakes(c) > 0 or (c.model:GetAttribute("LockedIn") or "") ~= "") then     -- chot cuoi: con do gioi han hoac do khoa trong may thi khong ban
+        ok, code, text = false, "Card", "trong may con do gioi han hoac do khoa"
     end
     if ok then
         ok, code, text = U.call("ShopIntent", "Sell", c.uid)
@@ -4867,7 +4901,7 @@ every("so lieu", 60, function()
         print(string.format("[BuildAnAI] SO LIEU tien=%.0f thu=%.0f/p dien=%.0f/p gen=%s diem=%s hl=%s compute=%.1f nha=%s nong=%s hopdong=%d sua=%d cheer=%.0f(%.0f/p) xuong=%s | %s",
             U.cash(), U.num("IncomePerMin"), U.num("BillPerMin"), tostring(tr.Gen), tostring(tr.Grade),
             tr.Run.Active and string.format("%.0f%%", 100 * tr.Run.Done / math.max(tr.Run.Size, 1e-9)) or "-", U.num("SiteCompute"), U.tier(), S.heatText or "-", S.deals, S.fixed,
-            v and v.Cheer or 0, v and v.Rate or 0, Mod.WorkCtl and Mod.WorkCtl.State() or "-", S.status))
+            v and v.Cheer or 0, v and v.Rate or 0, Mod.WorkCtl and Mod.WorkCtl.State() or "-", S.status .. " | " .. tostring(S.build and "đang ráp" or S.buildStop or S.buildWhy or "-") .. " | " .. tostring(S.retireText or "-")))
     end
 end)
 
