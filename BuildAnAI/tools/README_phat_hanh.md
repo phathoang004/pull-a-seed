@@ -1,4 +1,4 @@
-# ZoneHub - Build an AI (bản thử nghiệm 0.15)
+# ZoneHub - Build an AI (bản thử nghiệm 0.16)
 
 Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
 
@@ -68,7 +68,7 @@ Các nút này tắt sẵn. Khi FARM và Tự tối ưu tất cả đang bật t
 | Tự đặt bộ chia mạng (mới) | Farm | Đi kèm Tự cắm dây. Router sắp hết cổng thì mua bộ chia mạng 60 đô nếu bật Tự mua dây |
 | Tự chuyển nhà (mới) | Shop | Đủ tiền là chuyển. Mọi dây bị rút rồi hub cắm lại |
 | Tự xếp máy thẳng hàng (mới) | Farm | Chỉ chọn chỗ dây tới được. Máy bị bê sẽ tắt khoảng một phút rồi được cắm lại.; dây không tới thì trả máy về chỗ cũ |
-| Tự thay máy cũ (mới) | Farm | Đi kèm Tự ráp máy mới. Khi nhà hết chỗ điện hoặc nhiệt thì bán cả máy yếu, kể cả linh kiện bên trong, để lấy chỗ cho máy chủ N4. Không bán máy có đồ đã khóa hoặc đồ giới hạn |
+| Tự thay máy cũ (mới) | Farm | Đi kèm Tự ráp máy mới. Khi nhà hết chỗ, hết điện hoặc quá nóng thì bán cả máy yếu, kể cả linh kiện bên trong, để lấy chỗ cho máy chủ N4. Card giới hạn được tháo ra để lại trong nhà. Không bán máy đã khóa |
 | Tự mua ở Frost Shop (mới) | Event | Tiêu Frostbytes, không dùng Robux |
 | Mua đồ của Santa | Event | Dùng tiền của công ty |
 | Tự nâng máy (thử nghiệm) | Shop | Tốn tiền: mua từng món card, RAM, nguồn, quạt rồi lắp vào máy đang có |

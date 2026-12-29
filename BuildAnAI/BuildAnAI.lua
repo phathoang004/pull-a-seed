@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.15"
+local VERSION = "0.16"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -1913,7 +1913,7 @@ function Do.upgrade()
         S.upSaving = false
         return
     end
-    if not p.item and ON.swapOld and #Do.racks() > 0 then      -- da co tu: may thuong sap bi thay, dung do tien vao no nua
+    if (not p.item or Machine.Part(p.id).Exclusive) and ON.swapOld and #Do.racks() > 0 then      -- da co tu: may thuong sap bi thay, dung do tien vao no nua
         S.upSaving = false
         return
     end
@@ -2218,6 +2218,50 @@ end
 -- heat = phan nhiet o lai trong phong
 Do.AIR = { case = "NodeN4", form = "Rack", slots = 4, heat = 1 }
 Do.LIQUID = { case = "NodeL8", form = "Liquid", slots = 8, heat = 0.1, liquid = true }
+function Do.cards(kind, stock, price, byKind)       -- card loai tu: do co san (manh truoc), roi card manh nhat mua duoc
+    local cards, shop = {}, nil
+    for _, id in ipairs(byKind.Gpu or {}) do
+        local part = Machine.Part(id)
+        if part.Form == kind.form then
+            for _ = 1, stock[id] and #stock[id] or 0 do
+                table.insert(cards, id)
+            end
+            if price[id] and not part.Exclusive and (not shop or part.Compute > Machine.Part(shop).Compute) then
+                shop = id
+            end
+        end
+    end
+    table.sort(cards, function(a, b) return Machine.Part(a).Compute > Machine.Part(b).Compute end)
+    for _ = 1, shop and kind.slots or 0 do
+        table.insert(cards, shop)
+    end
+    return cards
+end
+-- N4 tren ray con ho khe card (do 30/12 00:58: ba may thieu tong cong 5 card = 2.000 TF). Mua du truoc, roi moi keo may ra lap (Do.unrack), de tat it nhat.
+function Do.gap(net, stock, price, byKind, budget, heat)
+    local cards, best, now = nil, nil, U.num("SiteCompute")
+    for _, c in ipairs(Do.cases()) do
+        local m = c.model
+        local have = m:GetAttribute("PartId") == Do.AIR.case and m:GetAttribute("Rail") and m:GetAttribute("Locked") ~= true
+            and (S.tries["gap" .. c.uid] or 0) < 2 and (Machine.Summary(c.machine).Count.Gpu or 0) or 0
+        local id = have > 0 and have < Do.AIR.slots and Do.circuit(net, c)
+        if id and not net.dead[id] then
+            cards = cards or Do.cards(Do.AIR, stock, price, byKind)
+            local room = math.min(Do.room(net, id), Do.room(net, 1), heat)
+            for n = 1, math.min(Do.AIR.slots - have, #cards) do
+                local p = Do.assemble(c.machine, false, cards, n, stock, byKind, price)
+                local gain = p and p.compute - Machine.Compute(c.machine) or 0
+                if gain > 0 and p.draw - Machine.Draw(c.machine) <= room and p.cost <= budget and (not best or gain > best.compute) then
+                    best = p
+                    p.gap, p.node, p.caseId, p.uid, p.count, p.gpu = true, true, Do.AIR.case, c.uid, n, cards[1]
+                    p.compute, p.draw, p.money = gain, p.draw - Machine.Draw(c.machine), Do.earn(now + gain) - Do.earn(now)
+                    p.name = string.format("lắp thêm %d card vào máy chủ còn khe trống", n)
+                end
+            end
+        end
+    end
+    return best
+end
 function Do.nodeFor(kind, stock, price, byKind, budget, heat, extra, any)
     local net = Do.net()
     local rack, room = Do.rackSpot(net, extra, any, kind.liquid)
@@ -2236,22 +2280,7 @@ function Do.nodeFor(kind, stock, price, byKind, budget, heat, extra, any)
     if not base and not stock[kind.case] and (not price[kind.case] or kind.liquid and Do.ready()) then      -- da mo khoa L8 lap san: Do.rack mua nguyen con
         return nil
     end
-    local cards, shop = {}, nil
-    for _, id in ipairs(byKind.Gpu or {}) do
-        local part = Machine.Part(id)
-        if part.Form == kind.form then
-            for _ = 1, stock[id] and #stock[id] or 0 do
-                table.insert(cards, id)
-            end
-            if price[id] and not part.Exclusive and (not shop or part.Compute > Machine.Part(shop).Compute) then
-                shop = id
-            end
-        end
-    end
-    table.sort(cards, function(a, b) return Machine.Part(a).Compute > Machine.Part(b).Compute end)
-    for _ = 1, shop and kind.slots or 0 do
-        table.insert(cards, shop)
-    end
+    local cards = Do.cards(kind, stock, price, byKind)
     local machine = base or Machine.New(kind.case)
     local sum, now = Machine.Summary(machine), U.num("SiteCompute")
     local first, best, dream = (uid or stock[kind.case]) and 0 or price[kind.case], nil, nil
@@ -2551,12 +2580,13 @@ end
 -- THAY MAY CU. Dien hoac nhiet het cho thi may yeu giu cho cua may chu N4 (do 29/12: FrameHex 660 TF an gan bang N4 1.600 TF).
 -- Ban nguyen con: ShopIntent "Sell", uid; may phai tat va khong con day nao cam (S_SellList Wholes:1638, Store_Sell:1543).
 -- Chi ban khi da tinh duoc may N4 du 4 card, du tien, con ray trong, va manh hon tong may bo di it nhat 30%.
-function Do.common(c)       -- may thuong, du mon, khong khoa, khong co do gioi han (khong mua lai duoc)
-    local fine = c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail") and not Do.isNode(c.model) and Do.boots(c.machine)
+function Do.common(c)       -- may thuong, du mon, khong khoa. Card gioi han thi Do.dismiss thao ra giu lai; mon gioi han khac (vo, nguon...) thi de yen ca may
+    local case = Machine.Part(tostring(c.model:GetAttribute("PartId")))
+    local fine = not (case and case.Exclusive) and c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail") and not Do.isNode(c.model) and Do.boots(c.machine)
         and c.model:GetAttribute("Locked") ~= true and (c.model:GetAttribute("LockedIn") or "") == ""
     for _, s in ipairs(fine and Machine.Sockets(c.machine) or {}) do
         local part = s.Part and Machine.Part(s.Part.Id)
-        if part and part.Exclusive then
+        if part and part.Exclusive and part.Kind ~= "Gpu" then
             fine = false
         end
     end
@@ -2600,6 +2630,9 @@ function Do.retire()
     local rack, room = Do.rackSpot(net)
     if not port and rack and math.min(room, heat) >= 2300 then
         return          -- con cho cho mot N4 day du: Do.build tu rap them, chua can bo may nao
+    end
+    if not port and not rack and Do.clearDrop(net, load, shed) then
+        return
     end
     local olds = {}
     for _, c in ipairs(Do.cases()) do
@@ -2657,6 +2690,197 @@ function Do.retire()
     log(string.format("thay may cu: bo %s (%.0f TF, %.0f W), %d may nhuong cho %s", tostring(c.model:GetAttribute("PartId")), c.tf, c.watts, count, "N4 " .. math.floor(plan.compute) .. " TF"))
     return Do.dismiss(c, net, port)
 end
+function Do.off(c)      -- tat may dang chay
+    local ok, code, text = true, nil, nil
+    if c.model:GetAttribute("Running") == true then
+        ok, code, text = Do.near(c.model, "PartIntent", "Power", c.uid)
+        local t0 = os.clock()
+        while ok and c.model:GetAttribute("Running") == true and os.clock() - t0 < 5 do
+            task.wait(0.3)
+        end
+    end
+    return ok, code, text
+end
+-- Rut mot dau day dang cam o cong p, dat xuong quanh cho "around". stand = cho dung de rut.
+function Do.pull(plug, p, around, stand)
+    local uid = plug:GetAttribute("Uid")
+    U.tele(stand)
+    local ok, code = Do.part("rut day " .. p.name, p.at, "Take", uid)
+    if not ok then
+        return false, code
+    end
+    -- Do 30/12 00:10: dat dau day giua khong trung bi NoSurface roi server tu tha day xuong (NotHeld). Dau day roi khoi may la du.
+    local function down()
+        return plug:GetAttribute("State") ~= "Held" and plug:GetAttribute("State") ~= "Plugged"
+    end
+    task.wait(0.3)
+    if not Do.place(plug, around, function() return not down() end) and not down() then
+        local other = Do.other(plug)        -- dat canh dau kia, noi chac chan co mat phang
+        if other and other:GetAttribute("State") == "Loose" then
+            U.tele(other:GetPivot().Position + Vector3.new(0, 3, 1))
+            Do.part("dat dau day canh dau kia", nil, "PutDown", uid, other:GetPivot() + Vector3.new(0.8, 0, 0))
+        else        -- day ngan, dau kia dang cam: dat ngay duoi chan cong
+            local hit = Mod.Handling.Drop(p.at, 14, { plug })
+            U.tele(stand)
+            if hit then
+                Do.part("dat dau day duoi chan cong", nil, "PutDown", uid, CFrame.new(hit.Position + Vector3.new(0, 0.1, 0)))
+            end
+        end
+    end
+    local t0 = os.clock()
+    while not down() and os.clock() - t0 < 2 do
+        task.wait(0.2)
+    end
+    if down() then
+        S.held = nil
+        return true
+    end
+    U.tele(stand)       -- khong dat duoc o dau: cam lai cho cu, dung de tay ban
+    if U.call("PowerIntent", "Plug", uid, p.host, p.name) then
+        S.held = nil
+    end
+    return false, "Cord", "dau day van chua roi khoi tay hoac khoi may"
+end
+function Do.eject(c, path, part)        -- thao mot card gioi han khoi may sap ban, de nam lai trong nha
+    local card = U.parts(function(x) return x:GetAttribute("State") == "Seated" and x:GetAttribute("Machine") == c.uid and x:GetAttribute("Socket") == path end)[1]
+    local at = c.model:GetPivot().Position
+    if not card then
+        return false
+    end
+    Do.go(at)
+    if not Do.part("thao card gioi han " .. tostring(part.Name), at, "Take", card:GetAttribute("Uid")) then
+        return false
+    elseif Do.place(card, at) then
+        return true
+    end
+    Do.go(at)
+    Do.part("gan lai card", at, "Seat", card:GetAttribute("Uid"), c.uid, path)
+    return false
+end
+-- Keo mot N4 ra khoi ray de lap them card (S_Rack CanSwap: card khong thay duoc khi may con trong tu). Lap xong Do.rack day lai, Do.wire cam lai day.
+function Do.unrack(c)
+    local net = Do.net()
+    local rail, shelf = c.model:GetAttribute("Rail"), net.hosts[tostring(c.model:GetAttribute("On"))]
+    if not shelf then
+        return false
+    end
+    S.tries["gap" .. c.uid] = (S.tries["gap" .. c.uid] or 0) + 1
+    local uid = shelf:GetAttribute("Uid")
+    local rear, front = (shelf:GetPivot() * CFrame.new(0, 0, -4)).Position, (shelf:GetPivot() * CFrame.new(0, 0, 5)).Position
+    local ok, code, text = Do.off(c)
+    for _, p in ipairs(ok and Do.ports(Do.caseHost(net, c)) or {}) do
+        local plug = p.plug and net.plugs[p.plug]
+        if ok and plug then
+            ok, code, text = Do.pull(plug, p, rear, rear)
+        end
+    end
+    if ok then
+        U.tele(front)
+        ok, code = Do.part("keo may chu ra khoi ray " .. tostring(rail), front, "Take", c.uid)
+        if ok and not Do.place(c.model, (shelf:GetPivot() * CFrame.new(0, 0, 8)).Position) then
+            U.tele(front)
+            Do.part("day lai vao ray", front, "Rack", c.uid, uid, rail)
+            ok, code, text = false, "BadSpot", "khong co cho dat may chu truoc tu"
+        end
+    end
+    log("keo N4 ra lap them card:", ok and "xong" or U.why(code, text))
+    return ok
+end
+-- CAC TU DA DAY MA KHONG CON O 208 V: o do dang nuoi bo chia cho may thuong. Mot o nuoi duoc 4 may N4 = 6.400 TF, ba FrameHex chi 1.980 TF.
+-- Ban may thuong tren o co it TF nhat, rut bo chia ra (B_Guide:215 "Unplug the drop splitter there"), Do.rack se mua tu dat vao. Tra ve true = dang lo viec nay.
+function Do.clearDrop(net, load, shed)
+    local racks, drops, rigs = Do.racks(), {}, 0
+    for _, r in ipairs(racks) do
+        if not r.bolted or r.free then
+            return false
+        end
+    end
+    if #racks == 0 or Do.dropNear(net, racks[1].model:GetPivot().Position, 1e9) then
+        return false        -- con o trong: Do.rack tu mua tu, chi cho nhiet hoac tien
+    end
+    for _, h in ipairs(net.list) do
+        local cord = h:GetAttribute("HostKind") == "DropSplitter" and h:FindFirstChild("Cord")
+        local plug = cord and cord:FindFirstChild("EndA")
+        local id = plug and plug:GetAttribute("State") == "Plugged" and Do.hostCircuit(net, h)
+        if id then
+            drops[id] = { host = h, plug = plug, rigs = {}, tf = 0, watts = 0 }
+        end
+    end
+    for _, h in ipairs(net.list) do
+        local d = h:GetAttribute("HostKind") == "NetSwitch" and drops[Do.hostCircuit(net, h) or 0]
+        if d then
+            d.switch = h
+        end
+    end
+    for _, c in ipairs(Do.cases()) do
+        local d = not c.model:GetAttribute("Rail") and not Do.isNode(c.model) and drops[Do.circuit(net, c) or 0]
+        if d then
+            rigs = rigs + 1
+            c.tf = Machine.Compute(c.machine)
+            d.tf, d.watts, d.keep = d.tf + c.tf, d.watts + Machine.Draw(c.machine), d.keep or not Do.common(c)
+            table.insert(d.rigs, c)
+        end
+    end
+    local best
+    for _, d in pairs(drops) do     -- o dang nuoi bo chia mang thi de sau cung: rut no la may o cac o kia mat mang
+        if not d.keep and (not d.switch or #d.rigs == rigs) and (not best or d.tf < best.tf) then
+            best = d
+        end
+    end
+    if not best then
+        return false
+    end
+    if #best.rigs > 0 then
+        -- Do 30/12: mot N4 day card an 2.119-2.124 W, cho 1.600 TF, gia khoang 132.000.
+        local fit = math.min(4, math.floor((math.min(shed * 0.95 - load, Do.room(net, 1)) + best.watts) / 2125))
+        if fit * 1600 < best.tf * 1.3 then
+            S.retireText = S.coolWhy or "máy đang có vẫn đáng giữ"
+            return true
+        elseif U.purse() < 8000 + fit * 150000 or U.purse() * Cfg.buildPct / 100 < 170000 or not Economy.CanBuy("RackR4", 1, U.shopCtx()) then
+            S.retireText = "đang để dành tiền cho tủ máy chủ kế tiếp"
+            return true
+        end
+        table.sort(best.rigs, function(a, b) return a.tf < b.tf end)
+        S.retireText = "đang dọn máy yếu lấy ổ điện cho tủ mới"
+        log(string.format("don o dien cho tu moi: bo %s (%.0f TF), con %d may tren o nay, thay bang %d may N4", tostring(best.rigs[1].model:GetAttribute("PartId")), best.rigs[1].tf, #best.rigs - 1, fit))
+        Do.dismiss(best.rigs[1], net)
+        return true
+    end
+    local r = U.hrp()
+    local back = r and r.Position
+    if not back or not ready("clearDrop") then
+        return true
+    end
+    rest("clearDrop", 120)
+    Work.leave()
+    S.status = "tháo bộ chia điện"
+    -- Rut dau day dang cam vao mot o, dung thap hon neu o treo cao, dat xuong canh "around".
+    local function free(plug, around)
+        local host = Do.hostOf(net, plug)
+        for _, p in ipairs(host and Do.ports(host) or {}) do
+            if p.plug == plug:GetAttribute("Uid") then
+                local d = Vector3.new(around.X - p.at.X, 0, around.Z - p.at.Z)
+                return (Do.pull(plug, p, around, p.at + (d.Magnitude > 0.5 and d.Unit * math.min(3, d.Magnitude) or Vector3.new(0, 0, 0)) + Vector3.new(0, p.at.Y - back.Y > 5 and -4 or 2.5, 0)))
+            end
+        end
+        return true
+    end
+    local ok = true
+    if best.switch then     -- khong con may thuong nao: bo chia mang chi con chiem mot cong router. Rut nguon truoc, neu khong Do.wire cam lai day Up ngay
+        ok = free(best.switch:FindFirstChild("Cord"):FindFirstChild("EndA"), best.switch:GetPivot().Position)
+        for _, p in ipairs(Do.ports(best.switch)) do
+            local far = string.sub(p.name, 1, 2) == "Up" and p.plug and net.plugs[p.plug] and Do.other(net.plugs[p.plug])
+            ok = ok and (not far or free(far, far:GetPivot().Position))
+        end
+    end
+    ok = ok and free(best.plug, best.host:GetPivot().Position)
+    U.tele(back)
+    log("thao bo chia dien, tra o 208 V cho tu:", ok and "xong" or "chua duoc, 2 phut nua thu lai")
+    if ok then
+        S.dropFor, S.rackBuy, S.rest.rack, S.rest.clearDrop = os.clock(), nil, nil, nil
+    end
+    return true
+end
 -- Tat may, rut het day roi ban nguyen con. port = ban de lay cong mang cho tu.
 function Do.dismiss(c, net, port)
     local r = U.hrp()
@@ -2667,45 +2891,25 @@ function Do.dismiss(c, net, port)
     Work.leave()
     S.status = "tháo máy cũ"
     local name = tostring(c.model:GetAttribute("PartId"))
-    local ok, code, text = true, nil, nil
-    if c.model:GetAttribute("Running") == true then
-        ok, code, text = Do.near(c.model, "PartIntent", "Power", c.uid)
-        local t0 = os.clock()
-        while ok and c.model:GetAttribute("Running") == true and os.clock() - t0 < 5 do
-            task.wait(0.3)
-        end
-    end
+    local ok, code, text = Do.off(c)
     local cords = 0
     for _, p in ipairs(ok and Do.ports(Do.caseHost(net, c)) or {}) do
         local plug = p.plug and net.plugs[p.plug]
         if ok and plug then
-            Do.go(at)
-            ok, code, text = Do.part("rut day " .. p.name, p.at, "Take", p.plug)
-            if ok then
-                cords = cords + 1
-                -- Do 30/12 00:10: dat dau day giua khong trung bi NoSurface roi server tu tha day xuong (NotHeld). Dau day roi khoi may la du.
-                local function down()
-                    return plug:GetAttribute("State") ~= "Held" and plug:GetAttribute("State") ~= "Plugged"
-                end
-                task.wait(0.3)
-                if not Do.place(plug, at, function() return not down() end) and not down() then
-                    local other = Do.other(plug)        -- dat canh dau kia, noi chac chan co mat phang
-                    if other and other:GetAttribute("State") == "Loose" then
-                        U.tele(other:GetPivot().Position + Vector3.new(0, 3, 1))
-                        Do.part("dat dau day canh dau kia", nil, "PutDown", p.plug, other:GetPivot() + Vector3.new(0.8, 0, 0))
-                    end
-                end
-                local t0 = os.clock()
-                while not down() and os.clock() - t0 < 2 do
-                    task.wait(0.2)
-                end
-                ok = down()
-                if ok then
-                    S.held = nil
-                else
-                    code, text = "Cord", "dau day van chua roi khoi tay hoac khoi may"
-                end
-            end
+            ok, code, text = Do.pull(plug, p, at, at + Vector3.new(0, 3, 4))
+            cords = cords + (ok and 1 or 0)
+        end
+    end
+    for _, s in ipairs(ok and Machine.Sockets(c.machine) or {}) do
+        local part = s.Part and Machine.Part(s.Part.Id)
+        if ok and part and part.Exclusive and not Do.eject(c, s.Path, part) then
+            ok, code, text = false, "Card", "chua thao duoc card gioi han"
+        end
+    end
+    for _, x in ipairs(ok and U.parts(function(m) return m:GetAttribute("State") == "Seated" and m:GetAttribute("Machine") == c.uid end) or {}) do     -- chot cuoi: con do gioi han trong may thi khong ban
+        local part = Machine.Part(tostring(x:GetAttribute("PartId")))
+        if part and part.Exclusive then
+            ok, code, text = false, "Card", "trong may con do gioi han"
         end
     end
     if ok then
@@ -2761,6 +2965,13 @@ function Do.buildPlan()
     end
     local nets, _, room = Do.spots(0)
     local load, shed = Do.heat()
+    if Mod.Rack and not Do.hall() and #Do.racks() > 0 then
+        local stock, price, byKind = Do.market()
+        local gap = Do.gap(Do.net(), stock, price, byKind, U.purse() * Cfg.buildPct / 100, shed * 0.95 - load)
+        if gap then
+            return gap
+        end
+    end
     if Mod.Rack and not Do.fullHouse() and Do.rackSpot(Do.net()) then      -- con ray trong trong tu: may chu manh hon moi dan thuong
         local stock, price, byKind = Do.market()
         local node, want = Do.nodePlan(stock, price, byKind, U.purse() * Cfg.buildPct / 100, shed * 0.95 - load)
@@ -3301,7 +3512,7 @@ end
 -- Dat bo chia cho nao day cua no toi o 208 V, va cang gan router, gan may cang tot. Het o thi mua them.
 function Do.split()
     S.splitting = false
-    if not ON.wire or not ready("split") or not U.free() or not (S.needPower or S.wantDrop) then
+    if not ON.wire or not ready("split") or not U.free() or not (S.needPower or S.wantDrop) or S.dropFor and os.clock() - S.dropFor < 900 then      -- o vua don la de cho tu
         return
     end
     rest("split", 8)
@@ -3819,7 +4030,7 @@ function Do.build()
     end
     local fresh = #todo == #b.plan.list
     -- Lan rap dau cua phien: chi mua vo va mon dau tien (bo mach), gan duoc that roi moi mua card dat tien.
-    local trial = not S.seatOk and #todo > 1
+    local trial = not S.seatOk and #todo > 1 and not b.plan.gap      -- lap them card cho N4: mua du roi moi keo may ra
     if trial then
         todo, need = { todo[1] }, { [todo[1].id] = 1 }
         if not case then
@@ -3884,6 +4095,11 @@ function Do.build()
         end
         b.uid = model:GetAttribute("Uid")
         case = { model = model, uid = b.uid }
+    end
+    if case.model:GetAttribute("Rail") and not Do.unrack(case) then       -- may van nam tren ray hoac Do.rack day lai: bo qua may nay, card da mua de danh cho may khac
+        U.tele(back)
+        S.build, S.tries["gap" .. case.uid] = nil, 2
+        return rest("build", 20)
     end
     if fresh and not b.plan.node and not Do.settleCase(case.model, b.plan.draw) then
         S.wantDrop = true
@@ -5112,7 +5328,7 @@ section("Farm", function()
     local a = tabs.farm:AddLeftGroupbox("Ráp máy", "cpu")
     toggle(a, "BAISmart", "Tự tối ưu tất cả", "smart", "Đi kèm BẬT FARM. Hub tự lo hết, không cần gạt từng nút: mua món còn thiếu, ráp máy, nâng máy, BÁN máy yếu và linh kiện dư, gọi thợ điện, mua ở Frost Shop, chuyển nhà. Đồ giới hạn và đồ đã khóa luôn được giữ. Tắt nút này thì chỉ chạy những nút bạn tự bật.")
     toggle(a, "BAIBuild", "Tự ráp máy mới", "build", "Chạy cả khi FARM tắt. Hub tự mua dây và linh kiện, ráp, cắm dây và bật máy. Ở nhà kho còn dựng tủ rack và ráp máy chủ Corbel N4 cho card loại tủ, phòng nóng tới mức thì mua điều hoà. Tốn tiền thật của công ty.")
-    toggle(a, "BAISwapOld", "Tự thay máy cũ", "swapOld", "CẨN THẬN: bán là mất máy. Cần bật Tự ráp máy mới, chỉ dùng ở nhà kho có tủ rack. Khi điện hoặc nhiệt đã đầy, hub bán máy yếu nhất nguyên con rồi ráp máy chủ mạnh hơn vào chỗ đó. Máy có đồ giới hạn hoặc đã khóa thì giữ lại.")
+    toggle(a, "BAISwapOld", "Tự thay máy cũ", "swapOld", "CẨN THẬN: bán là mất máy. Cần bật Tự ráp máy mới, chỉ dùng ở nhà kho có tủ rack. Khi hết chỗ, điện hoặc nhiệt, hub bán máy yếu nhất nguyên con rồi ráp máy chủ mạnh hơn vào chỗ đó. Card giới hạn được tháo ra giữ lại; máy đã khóa thì không đụng tới.")
     slider(a, "BAIMax", "Số máy tối đa", "maxRigs", 0, 40, " máy", "0 là không giới hạn.")
     button(a, "Hủy dàn đang ráp", Do.cancel, "Đồ đã mua vẫn giữ trong nhà. 10 phút sau hub mới tính dàn khác.")
     local g = tabs.farm:AddLeftGroupbox("Huấn luyện AI", "brain")
