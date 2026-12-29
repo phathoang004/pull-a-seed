@@ -1,4 +1,4 @@
-# ZoneHub - Pull a Seed (bản thử nghiệm 1.7.2)
+# ZoneHub - Pull a Seed (bản thử nghiệm 1.8)
 
 Script tự farm cho game **Pull a Seed** trên Roblox. Không cần key.
 
@@ -13,7 +13,7 @@ Script tự farm cho game **Pull a Seed** trên Roblox. Không cần key.
 loadstring(game:HttpGet("https://raw.githubusercontent.com/phathoang004/pull-a-seed/main/PullASeed/PullASeed.lua"))()
 ```
 
-3. Ở tab **Tổng quan** (hình ngôi nhà), gạt **BẬT FARM**.
+3. Ở tab **Home** (hình ngôi nhà), gạt **BẬT FARM**.
 
 Bấm nút tròn trên đỉnh màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 
@@ -30,12 +30,12 @@ Quà hằng ngày, Bloom Pass và chống AFK chạy cả khi FARM tắt.
 
 | Chức năng | Ở tab | Lưu ý |
 |---|---|---|
-| Cho cây ăn trái | Sự kiện | Cho ăn là mất trái |
-| Trồng / dọn hạt Gen | Trồng cây | Trồng là mất hạt |
-| Bán cả túi mỗi phút | Trồng cây | Bán mọi cây chưa khóa. Game chỉ tự giữ Mythic, Secret, Prismatic |
-| Mua và ấp trứng, bán pet rác | Trứng, pet | |
-| Uống thuốc | Tiện ích | |
-| Nhiệm vụ Zeph | Tổng quan | Chưa thử trong game thật |
+| Cho cây ăn trái | Event | Cho ăn là mất trái |
+| Trồng / dọn hạt Gen | Farm | Trồng là mất hạt |
+| Bán cả túi mỗi phút | Farm | Bán mọi cây chưa khóa. Game chỉ tự giữ Mythic, Secret, Prismatic |
+| Mua và ấp trứng, bán pet rác | Pet | |
+| Uống thuốc | Misc | |
+| Nhiệm vụ Zeph | Home | Chưa thử trong game thật |
 
 ## Chưa chắc chắn
 

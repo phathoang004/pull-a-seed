@@ -7,7 +7,10 @@
 --
 -- Vong lap chinh (muc 6) la MOT luong duy nhat lam lan luot moi viec, de hai viec khong giat nhan vat.
 
-local VERSION = "1.7.2"
+local VERSION = "1.8"
+local GAME_KEY, GAME_TITLE = "PAS", "Pull a Seed"
+local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
+local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
 
 ---------------------------------------------------------------------
 -- 0. GENERATION GUARD -- chiu duoc inject lai nhieu lan
@@ -19,10 +22,11 @@ if HUB.unload then
     pcall(HUB.unload)
     HUB.unload = nil
 end
-HUB.generation = (HUB.generation or 0) + 1
-local GEN = HUB.generation
+genv[GEN_KEY] = (tonumber(genv[GEN_KEY]) or 0) + 1
+local MY_GEN = genv[GEN_KEY]
+genv[READY_KEY] = false
 local function alive()
-    return HUB.generation == GEN
+    return genv[GEN_KEY] == MY_GEN
 end
 HUB.connections = {}
 
@@ -80,6 +84,8 @@ local ON = {
 ---------------------------------------------------------------------
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 local LP = Players.LocalPlayer
 local SELL_POS = Vector3.new(-203, 3, 22)       -- Layout.lua:154
 local SEEDS_POS = Vector3.new(-203, 3, -22)
@@ -1634,68 +1640,76 @@ function Do.wild()
     return true
 end
 
--- 6.9 Vong lap duy nhat --------------------------------------------------
+-- 6.9 Vong lap ------------------------------------------------------------
+-- Moi vong lap deu tao o day. SaveManager goi Callback cua cong tac TRUOC khi nap xong o chon, nen cho READY_KEY roi moi
+-- chay; qua 10 giay thi chay luon, cham con hon liet. Moi lan bat co mot the rieng: tat roi bat nhanh khong thanh hai vong.
+local loops = {}
+local function makeLoop(key, fn, interval)
+    return function(on)
+        local mine = on == true and {} or nil
+        loops[key] = mine
+        if not mine then
+            return
+        end
+        task.spawn(function()
+            local waited, last, lastAt = 0, nil, 0
+            while alive() and not rawget(genv, READY_KEY) and waited < 10 do
+                task.wait(0.1)
+                waited = waited + 0.1
+            end
+            while alive() and loops[key] == mine do
+                local ok, err = pcall(fn)
+                if not ok and (err ~= last or os.clock() - lastAt > 60) then
+                    last, lastAt = err, os.clock()
+                    log("loi vong " .. key .. ":", err)
+                end
+                task.wait(interval)
+            end
+        end)
+    end
+end
 local JOBS = {      -- { cong tac, ham, chi chay khi farm bat }
     { "pull", Do.pull, true }, { "egg", Do.hatch, true }, { "equip", Do.equip, true }, { "upgrade", Do.upgrade, true },
     { "zeph", Do.zeph, false }, { "sellBag", Do.sellBag, false }, { false, Do.plant, true },
     { "feed", Do.feed, true }, { "wild", Do.wild, true }, { "water", Do.water, true },
 }
-local lastErr, lastErrAt = nil, 0
-task.spawn(function()
-    while alive() do
-        local ok, err = pcall(function()
-            if not U.hum() or not U.hrp() then
-                S.status = "chờ nhân vật"
-                return
-            end
-            if okWorld and type(World) == "table" and World.Busy then
-                S.status = "bạn đang tự nhổ, hub chờ"
-                return
-            end
-            if not ON.farm then
-                S.status = "đang tắt"
-            end
-            -- Lan dau bat FARM: tinh thong so xong moi trong / nho, khong thi phut dau nho non theo so mac dinh.
-            if ON.farm and ON.auto and not S.auto and ready("tune") then
-                S.status = "đang tính thông số"
-                rest("tune", 60)
-                Plan.tune()
-            end
-            for _, job in ipairs(JOBS) do
-                if not alive() then
-                    return
-                end
-                if (job[1] == false or ON[job[1]]) and (ON.farm or not job[3]) and job[2]() then
-                    return
-                end
-            end
-        end)
-        if not ok and (err ~= lastErr or os.clock() - lastErrAt > 60) then
-            lastErr, lastErrAt = err, os.clock()
-            log("loi vong chinh:", err)
-        end
-        task.wait(Cfg.tick)
+-- Moi viec co di chuyen nam trong MOT vong, de hai viec khong giat nhan vat qua lai.
+makeLoop("chinh", function()
+    if not U.hum() or not U.hrp() then
+        S.status = "chờ nhân vật"
+        return
     end
-end)
+    if okWorld and type(World) == "table" and World.Busy then
+        S.status = "bạn đang tự nhổ, hub chờ"
+        return
+    end
+    if not ON.farm then
+        S.status = "đang tắt"
+    end
+    -- Lan dau bat FARM: tinh thong so xong moi trong / nho, khong thi phut dau nho non theo so mac dinh.
+    if ON.farm and ON.auto and not S.auto and ready("tune") then
+        S.status = "đang tính thông số"
+        rest("tune", 60)
+        Plan.tune()
+    end
+    for _, job in ipairs(JOBS) do
+        if not alive() then
+            return
+        end
+        if (job[1] == false or ON[job[1]]) and (ON.farm or not job[3]) and job[2]() then
+            return
+        end
+    end
+end, Cfg.tick)(true)
 
 ---------------------------------------------------------------------
 -- 7. THUONG, THUOC, CHONG AFK -- khong can di chuyen nen chay luong rieng
 ---------------------------------------------------------------------
-local function every(sec, fn)
-    task.spawn(function()
-        local last = nil
-        while alive() do
-            local ok, err = pcall(fn)
-            if not ok and err ~= last then
-                last = err
-                log("loi vong phu:", err)
-            end
-            task.wait(sec)
-        end
-    end)
+local function every(key, sec, fn)
+    makeLoop(key, fn, sec)(true)
 end
 
-every(2, function()
+every("tu chinh", 2, function()
     if ON.auto and ON.farm and ready("tune") then
         rest("tune", 60)
         Plan.tune()
@@ -1703,7 +1717,7 @@ every(2, function()
 end)
 
 local triedCommunity = false
-every(10, function()
+every("qua", 10, function()
     if not ON.rewards then
         return
     end
@@ -1728,7 +1742,7 @@ every(10, function()
     end
 end)
 
-every(5, function()
+every("thuoc", 5, function()
     if not ON.potion or not ON.farm then
         return
     end
@@ -1757,7 +1771,7 @@ pcall(function()
 end)
 
 -- So lieu moi phut, ghi thang ra console (Volt luu console xuong dia) de so voi du tinh; khong day vao nhat ky menu.
-every(60, function()
+every("so lieu", 60, function()
     if ON.farm then
         local best = Plan.get().best
         print(string.format("[PullASeed] SO LIEU xu=%.0f vuon=%.0f/s nho=%d giu=%d ban=%d pet=%d hat=%s nuoi=%.0fs dutinh=+%.0f/s tam=%.0f/%.0fp danh=%s | %s",
@@ -1771,7 +1785,7 @@ end)
 ---------------------------------------------------------------------
 local function shutdown()
     if alive() then
-        HUB.generation = HUB.generation + 1
+        genv[GEN_KEY] = MY_GEN + 1
     end
     for _, c in ipairs(HUB.connections) do
         pcall(function() c:Disconnect() end)
@@ -1788,70 +1802,117 @@ log(string.format("v%s | %s xu | ho %s | o vuon %s", VERSION, U.money(U.coins())
 ---------------------------------------------------------------------
 -- 9. UI (ZoneHubUI, ban rut gon cua Obsidian -- khong can key). Chu hien tren menu co dau, comment thi khong.
 ---------------------------------------------------------------------
--- Ghim theo commit de nguoi khac doi ma thi menu khong hong theo. ZoneHubUI hong thi lui ve Obsidian goc (cung API).
-local SOURCES = {
-    { "https://raw.githubusercontent.com/int7247/ZoneHubUI/f8f7050d9aeb28aeb216dec253650ae5cc8df873/", "ZoneHubUI.lua", "SaveManager.lua" },
-    { "https://raw.githubusercontent.com/deividcomsono/Obsidian/94394938c3130a10dd5932dcf0e261224efc6cd6/", "Library.lua", "addons/SaveManager.lua" },
-}
--- Mang chap chon hoac tra ve trang loi HTML thi thu lai, toi da 3 lan. Tra ve: thu vien, hoac nil va ly do.
-local function loadLib(url)
-    local why = nil
-    for try = 1, 3 do
+-- Khung theo ZoneHub_Menu_Template.lua: nut tron, theme, cua so, tab Settings giu y ban mau.
+local conns = {}
+local function addConn(name, conn)
+    if conns[name] then
+        pcall(function() conns[name]:Disconnect() end)
+    end
+    conns[name] = conn
+end
+
+local function clearConns()
+    for k, c in pairs(conns) do
+        pcall(function() c:Disconnect() end)
+        conns[k] = nil
+    end
+end
+
+local function resolveGuiParent()
+    local ok, p = pcall(function()
+        if type(gethui) == "function" then
+            return gethui()
+        end
+        return game:GetService("CoreGui")
+    end)
+    if ok and typeof(p) == "Instance" then
+        return p
+    end
+    local lp = Players.LocalPlayer
+    return lp and (lp:FindFirstChildOfClass("PlayerGui") or lp:FindFirstChild("PlayerGui")) or nil
+end
+
+pcall(function()
+    local oldSg = genv[SG_KEY]
+    if typeof(oldSg) == "Instance" then
+        oldSg:Destroy()
+    end
+    genv[SG_KEY] = nil
+end)
+
+pcall(function()
+    local p = resolveGuiParent()
+    if typeof(p) == "Instance" then
+        local oldLogo = p:FindFirstChild("ZoneHubLiteLogoToggle")
+        if oldLogo then oldLogo:Destroy() end
+    end
+end)
+
+regain()
+local ZONEHUB_UI_BASE = "https://raw.githubusercontent.com/int7247/ZoneHubUI/main/"
+local function loadLib(url, label)
+    local lastErr = "unknown"
+    for attempt = 1, 5 do
         regain()
-        local ok, body = pcall(function() return game:HttpGet(url) end)
-        local head = ok and type(body) == "string" and string.lower(string.sub(body, 1, 200)) or nil
-        if not head then
-            why = tostring(body)
-        elseif string.find(head, "<!doctype", 1, true) or string.find(head, "<html", 1, true) then
-            why = "may chu tra ve trang loi"
-        else
-            local fn, bad = loadstring(body)
-            if fn then
-                local ran, lib = pcall(fn)
-                if ran and lib then
-                    return lib
-                end
-                why = tostring(lib)
+        local ok, body = pcall(function()
+            return game:HttpGet(url)
+        end)
+        if ok and type(body) == "string" and #body > 100 then
+            local head = body:sub(1, 120):lower()
+            if head:find("<!doctype", 1, true) or head:find("<html", 1, true) then
+                lastErr = "server returned HTML"
             else
-                why = tostring(bad)
+                local fn, compErr = loadstring(body)
+                if type(fn) == "function" then
+                    local ran, lib = pcall(fn)
+                    if ran and lib ~= nil then
+                        return lib
+                    end
+                    lastErr = tostring(lib)
+                else
+                    lastErr = tostring(compErr)
+                end
             end
+        else
+            lastErr = tostring(body)
         end
-        if try < 3 then
-            task.wait(try)
-        end
+        task.wait(0.4 * attempt)
     end
-    return nil, why
+    error("[ZoneHub] Khong tai duoc " .. tostring(label) .. ": " .. lastErr)
 end
-local Library, source, libErr = nil, nil, nil
-for _, src in ipairs(SOURCES) do
-    Library, libErr = loadLib(src[1] .. src[2])
-    if not alive() then
-        return      -- trong luc cho mang, nguoi dung da chay ban khac
-    end
-    if Library then
-        source = src
-        break
-    end
-    warn("[PullASeed] Khong tai duoc menu " .. src[2] .. ": " .. tostring(libErr))
+local okLib, Library, ThemeManager, SaveManager = pcall(function()
+    return loadLib(ZONEHUB_UI_BASE .. "ZoneHubUI.lua", "ZoneHubUI.lua"), loadLib(ZONEHUB_UI_BASE .. "ThemeManager.lua", "ThemeManager.lua"),
+        loadLib(ZONEHUB_UI_BASE .. "SaveManager.lua", "SaveManager.lua")
+end)
+if not alive() then
+    return      -- trong luc cho mang, nguoi dung da chay ban khac
 end
-if not Library then
+if not okLib then
+    genv[READY_KEY] = true
+    warn("[PullASeed] " .. tostring(Library))
     warn("[PullASeed] Hub van chay. Bat bang getgenv().PASH.ON.farm = true")
     return
 end
+regain()
+Library.ForceCheckbox = false
+Library.ShowToggleFrameInKeybinds = true
 
--- Bang mau cua ZoneHubUI. Dat lai o day de ban lui (Obsidian) cung ra mau nay. Phai dat truoc CreateWindow.
-local COLOR = {
-    good = "#A6E3A1", money = "#F9E2AF", info = "#89DCEB", dim = "#A6A3B8", bad = "#F38BA8",
+local THEME_NAME = "Pastel Orchid"
+local LOGO_ICON = "rbxthumb://type=Asset&id=138178367131767&w=150&h=150"
+local THEME = {
+    FontColor = "fff7fc", MainColor = "231d2a", AccentColor = "ffb7e6", BackgroundColor = "1b1622", OutlineColor = "e29aff",
+    FontFace = "RobotoMono",
 }
-local DARK, RIM = Color3.fromRGB(30, 30, 46), Color3.fromRGB(232, 166, 255)
-pcall(function()
-    local s = Library.Scheme
-    s.BackgroundColor = DARK
-    s.MainColor = Color3.fromRGB(48, 45, 65)
-    s.AccentColor = Color3.fromRGB(245, 194, 231)
-    s.OutlineColor = Color3.fromRGB(87, 82, 104)
-    s.FontColor = Color3.fromRGB(217, 224, 238)
-end)
+ThemeManager:SetLibrary(Library)
+ThemeManager.BuiltInThemes[THEME_NAME] = { 19, THEME }
+-- Ban mau dat ThemeManager.DefaultTheme nhung thu vien khong doc truong do, nen mau khong len. Dat thang vao Scheme truoc
+-- CreateWindow (nut tron cung lay mau tu day), roi chon trong danh sach theme o tab Settings.
+for key, hex in pairs(THEME) do
+    if key ~= "FontFace" then
+        Library.Scheme[key] = Color3.fromHex(hex)
+    end
+end
+local COLOR = { good = "#A6E3A1", money = "#F9E2AF", info = "#89DCEB", dim = "#A99FB3", bad = "#F38BA8" }
 local function paint(color, text)
     return '<font color="' .. COLOR[color] .. '">' .. tostring(text) .. "</font>"
 end
@@ -1859,24 +1920,212 @@ local function bold(text)
     return "<b>" .. tostring(text) .. "</b>"
 end
 
--- Khong co Icon: thanh ben thu gon thi thu vien tu hien chu cai dau cua Title, cung kieu voi nut tron.
-local okIcon, logo = pcall(function() return Library:GetCustomIcon("sprout") end)
--- Logo ZoneHub. Ma nay la Decal (loai 13) nen phai di qua rbxthumb, rbxassetid chi nhan ma Image. De trong thi hien chu Z.
-local LOGO = "rbxthumb://type=Asset&id=138178367131767&w=420&h=420"
 local Window = Library:CreateWindow({
-    Title = "ZoneHub", Footer = "discord.gg/zonehub | Pull a Seed v" .. VERSION, Icon = LOGO ~= "" and LOGO or nil,
-    IconSize = UDim2.fromOffset(42, 42),
-    NotifySide = "Right", ShowCustomCursor = true, DisableSearch = true, GlobalSearch = false,
-    Font = Enum.Font.RobotoMono, CornerRadius = 8, Size = UDim2.fromOffset(760, 605),
-    -- Thanh ben chi hien icon; tai icon hong thi mo rong de con doc duoc chu.
-    EnableCompacting = true, SidebarCompacted = okIcon and logo ~= nil, SidebarCompactWidth = 58,
+    Title = "ZoneHub | " .. GAME_TITLE,
+    Footer = "discord.gg/zonehub | " .. GAME_TITLE .. " v" .. VERSION,
+    Icon = LOGO_ICON,
+    AutoShow = true,
+    Center = true,
+    Size = UDim2.fromOffset(760, 600),
+    ToggleKeybind = Enum.KeyCode.RightControl,
+    NotifySide = "Right",
+    ShowCustomCursor = true,
+    Resizable = true,
+    ShowMobileButtons = false,
+    MobileButtonsSide = "Right",
+    DisableSearch = true,   -- BAT BUOC voi fork ZoneHubUI
+    GlobalSearch = false,   -- BAT BUOC voi fork ZoneHubUI
+    UnlockMouseWhileOpen = true,
+    EnableSidebarResize = true,
+    EnableCompacting = true,
+    MinSidebarWidth = 148,
+    SidebarCompactWidth = 58,
+    SidebarCompacted = false,
+    CornerRadius = 8,
+    Font = Enum.Font.RobotoMono,
 })
+genv[SG_KEY] = Library.ScreenGui
+task.defer(function() pcall(function() Window:SetCompact(true) end) end)
 HUB.unload = function()
     shutdown()
     regain()
     pcall(function() Library:Unload() end)
 end
-Library:OnUnload(shutdown)
+Library:OnUnload(function()
+    shutdown()
+    for key in pairs(loops) do
+        loops[key] = nil
+    end
+    clearConns()
+    pcall(function()
+        local old = resolveGuiParent():FindFirstChild("ZoneHubLiteLogoToggle")
+        if old then
+            old:Destroy()
+        end
+    end)
+end)
+
+-- Nut logo tron keo-tha de an/hien menu
+local function ensureLogoToggle(window)
+    local parent = resolveGuiParent()
+    if typeof(parent) ~= "Instance" then return end
+
+    local existing = parent:FindFirstChild("ZoneHubLiteLogoToggle")
+    if existing then pcall(function() existing:Destroy() end) end
+
+    local LOGO_MAIN   = Library.Scheme.MainColor
+    local LOGO_HOVER  = Library:GetBetterColor(Library.Scheme.MainColor, 5)
+    local LOGO_ACCENT = Library.Scheme.AccentColor
+    local LOGO_SOFT   = Library.Scheme.OutlineColor
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "ZoneHubLiteLogoToggle"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 2147482600
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.Parent = parent
+
+    local holder = Instance.new("Frame")
+    holder.Name = "Holder"
+    holder.AnchorPoint = Vector2.new(0.5, 0)
+    holder.Position = UDim2.new(0.5, 0, 0, 60)
+    holder.Size = UDim2.fromOffset(62, 62)
+    holder.BackgroundTransparency = 1
+    holder.BorderSizePixel = 0
+    holder.ZIndex = 80
+    holder.Parent = gui
+
+    local shadow = Instance.new("Frame")
+    shadow.Position = UDim2.fromOffset(3, 5)
+    shadow.Size = UDim2.fromOffset(56, 56)
+    shadow.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    shadow.BackgroundTransparency = 0.35
+    shadow.BorderSizePixel = 0
+    shadow.ZIndex = 80
+    shadow.Parent = holder
+    local sc = Instance.new("UICorner")
+    sc.CornerRadius = UDim.new(1, 0)
+    sc.Parent = shadow
+
+    local button = Instance.new("TextButton")
+    button.Name = "ZoneHubLogoButton"
+    button.Position = UDim2.fromOffset(3, 1)
+    button.Size = UDim2.fromOffset(56, 56)
+    button.BackgroundColor3 = LOGO_MAIN
+    button.BorderSizePixel = 0
+    button.AutoButtonColor = false
+    button.ClipsDescendants = true
+    button.Text = ""
+    button.ZIndex = 82
+    button.Parent = holder
+    local bc = Instance.new("UICorner")
+    bc.CornerRadius = UDim.new(1, 0)
+    bc.Parent = button
+
+    local img = Instance.new("ImageLabel")
+    img.AnchorPoint = Vector2.new(0.5, 0.5)
+    img.Position = UDim2.fromScale(0.5, 0.5)
+    img.Size = UDim2.fromOffset(40, 40)
+    img.BackgroundTransparency = 1
+    img.Image = LOGO_ICON
+    img.ScaleType = Enum.ScaleType.Fit
+    img.ZIndex = 84
+    img.Parent = button
+
+    local stroke = Instance.new("UIStroke")
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.Color = LOGO_ACCENT
+    stroke.Thickness = 2
+    stroke.Transparency = 0.04
+    stroke.Parent = button
+
+    local ring = Instance.new("Frame")
+    ring.AnchorPoint = Vector2.new(0.5, 0.5)
+    ring.Position = UDim2.fromScale(0.5, 0.5)
+    ring.Size = UDim2.fromOffset(44, 44)
+    ring.BackgroundTransparency = 1
+    ring.BorderSizePixel = 0
+    ring.ZIndex = 83
+    ring.Parent = button
+    local rc = Instance.new("UICorner")
+    rc.CornerRadius = UDim.new(1, 0)
+    rc.Parent = ring
+    local rs = Instance.new("UIStroke")
+    rs.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    rs.Color = LOGO_SOFT
+    rs.Thickness = 1
+    rs.Transparency = 0.35
+    rs.Parent = ring
+
+    local dragging, dragMoved = false, false
+    local dragStart, startPos, dragInput = nil, nil, nil
+    local suppressUntil = 0
+
+    addConn("logoClick", button.Activated:Connect(function()
+        if dragMoved or os.clock() < suppressUntil then return end
+        local ok = pcall(window.Toggle, window)
+        if not ok then
+            local main = Library.ScreenGui and Library.ScreenGui:FindFirstChild("Main", true)
+            if main and main:IsA("GuiObject") then
+                main.Visible = not main.Visible
+            end
+        end
+    end))
+
+    addConn("logoBegan", button.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        dragging = true
+        dragMoved = false
+        dragStart = input.Position
+        startPos = holder.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                if dragMoved then suppressUntil = os.clock() + 0.25 end
+                dragging = false
+                dragInput = nil
+                task.delay(0.08, function() dragMoved = false end)
+            end
+        end)
+    end))
+
+    addConn("logoChanged", button.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end))
+
+    addConn("logoGlobal", UserInputService.InputChanged:Connect(function(input)
+        if not dragging or input ~= dragInput or not dragStart or not startPos then return end
+        local delta = input.Position - dragStart
+        if math.abs(delta.X) > 4 or math.abs(delta.Y) > 4 then
+            dragMoved = true
+        end
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(1920, 1080)
+        local x = math.clamp(startPos.X.Scale * vp.X + startPos.X.Offset + delta.X, 31, math.max(31, vp.X - 31))
+        local y = math.clamp(startPos.Y.Scale * vp.Y + startPos.Y.Offset + delta.Y, 0, math.max(0, vp.Y - 62))
+        holder.Position = UDim2.fromOffset(x, y)
+    end))
+
+    addConn("logoEnter", button.MouseEnter:Connect(function()
+        pcall(function()
+            TweenService:Create(button, TweenInfo.new(0.12), { BackgroundColor3 = LOGO_HOVER }):Play()
+            TweenService:Create(stroke, TweenInfo.new(0.12), { Transparency = 0 }):Play()
+        end)
+    end))
+    addConn("logoLeave", button.MouseLeave:Connect(function()
+        pcall(function()
+            TweenService:Create(button, TweenInfo.new(0.12), { BackgroundColor3 = LOGO_MAIN }):Play()
+            TweenService:Create(stroke, TweenInfo.new(0.12), { Transparency = 0.04 }):Play()
+        end)
+    end))
+end
+
 -- Moi phan cua menu dung rieng: mot phan loi thi cac phan sau van hien.
 local function section(name, fn)
     regain()
@@ -1954,11 +2203,12 @@ local function only(store, id, value, ids)
 end
 local tabs = {}
 for _, t in ipairs({
-    { "home", "Tổng quan", "house", "Bật tắt nhanh và theo dõi vườn" },
-    { "farm", "Trồng cây", "sprout", "Hạt giống, nhổ cây, giữ và bán" },
-    { "pet", "Trứng, pet", "egg", "Ấp trứng và đeo pet" },
-    { "event", "Sự kiện", "cloud-lightning", "Thời tiết và trái đột biến" },
-    { "misc", "Tiện ích", "gift", "Quà, code, dịch chuyển, nhật ký" },
+    { "home", "Home", "house", "Bật tắt nhanh và theo dõi vườn" },
+    { "farm", "Farm", "sword", "Hạt giống, nhổ cây, giữ và bán" },
+    { "pet", "Pet", "egg", "Ấp trứng và đeo pet" },
+    { "event", "Event", "cloud-lightning", "Thời tiết và trái đột biến" },
+    { "misc", "Misc", "gift", "Quà, code, dịch chuyển, nhật ký" },
+    { "set", "Settings", "settings", "Lưu cấu hình và đổi màu menu" },
 }) do
     section("tab " .. t[1], function() tabs[t[1]] = Window:AddTab(t[2], t[3], t[4]) end)
 end
@@ -1989,6 +2239,15 @@ section("Tong quan", function()
     label(h, "holes")
     local o = tabs.home:AddLeftGroupbox("Dự tính lời", "trending-up")
     label(o, "options")
+    local i = tabs.home:AddRightGroupbox("ZoneHub Info", "info")
+    i:AddLabel("Game: " .. GAME_TITLE, true)
+    i:AddLabel("Discord: discord.gg/zonehub", true)
+    i:AddButton({ Text = "Copy Discord", Func = function()
+        if type(setclipboard) == "function" then
+            setclipboard("https://discord.gg/zonehub")
+            Library:Notify({ Title = "ZoneHub", Description = "Đã copy link Discord", Time = 3 })
+        end
+    end })
 end)
 section("Trong cay", function()
     local g = tabs.farm:AddLeftGroupbox("Hạt giống", "sprout")
@@ -2093,53 +2352,11 @@ section("Tien ich", function()
     label(l, "log", 13)
 end)
 
--- Nut tron tren dinh man hinh: bam de an / hien menu, keo de doi cho.
-section("nut tron", function()
-    local b = Instance.new("TextButton")
-    b.Name = "PullASeedToggle"
-    b.AnchorPoint = Vector2.new(0.5, 0)
-    b.Position = UDim2.new(0.5, 0, 0, 6)
-    b.Size = UDim2.fromOffset(58, 58)
-    b.BackgroundColor3 = DARK
-    b.BorderSizePixel = 0
-    b.AutoButtonColor = false
-    b.RichText = true
-    b.Font = Enum.Font.Garamond
-    b.Text = LOGO == "" and "<b><i>Z</i></b>" or ""
-    b.TextSize = 40
-    b.TextColor3 = Color3.fromRGB(245, 194, 231)
-    b.ZIndex = 50
-    local round = Instance.new("UICorner")
-    round.CornerRadius = UDim.new(1, 0)
-    round.Parent = b
-    local rim = Instance.new("UIStroke")
-    rim.Color = RIM
-    rim.Thickness = 2
-    rim.ApplyStrokeMode = Enum.ApplyStrokeMode.Border       -- khong co dong nay thi vien chu thay vi vien nut
-    rim.Parent = b
-    if LOGO ~= "" then
-        local pic = Instance.new("ImageLabel")
-        pic.BackgroundTransparency = 1
-        pic.AnchorPoint = Vector2.new(0.5, 0.5)
-        pic.Position = UDim2.new(0.5, 0, 0.5, 0)
-        pic.Size = UDim2.new(1, 0, 1, 0)        -- anh da co san le trong suot
-        pic.Image = LOGO
-        pic.ZIndex = 51
-        pic.Parent = b
-    end
-    b.Parent = Library.ScreenGui
-    Library:MakeDraggable(b, b, true)
-    local from = nil
-    b.MouseButton1Down:Connect(function() from = b.AbsolutePosition end)
-    b.MouseButton1Click:Connect(function()
-        if not from or (b.AbsolutePosition - from).Magnitude < 6 then      -- keo thi khong tinh la bam
-            Library:Toggle()
-        end
-    end)
-end)
+section("nut tron", function() ensureLogoToggle(Window) end)
+
 local UP_NAME = { ["mo them ho"] = "mở thêm hố", ["nang xo nuoc"] = "nâng xô nước", ["mo them o vuon"] = "mở thêm ô vườn" }
 local MODE_NAME = { ready = "chín là nhổ", luck = "chờ đủ may mắn" }
-every(0.5, function()
+every("menu", 0.5, function()
     -- Tinh het chu truoc (co goi ham cua game), lay lai quyen, roi moi dung toi UI.
     local text = { status = paint(ON.farm and "good" or "dim", bold(UP_NAME[S.status] or S.status)) }
     local plan, tier = Plan.get(), Plan.seed() or 1
@@ -2189,16 +2406,22 @@ every(0.5, function()
         put(key, value)
     end
 end)
-section("Cai dat", function()
-    local SaveManager = assert(loadLib(source[1] .. source[3]))
+section("Settings", function()
     SaveManager:SetLibrary(Library)
-    SaveManager:SetIgnoreIndexes({ "PASFarm", "PASCode" })
-    SaveManager:SetFolder("PullASeedHub")
-    SaveManager:BuildConfigSection(Window:AddTab("Cài đặt", "settings", "Lưu và nạp cấu hình"))
-    SaveManager:LoadAutoloadConfig()
+    SaveManager:IgnoreThemeSettings()
+    SaveManager:SetIgnoreIndexes({ "MenuKeybind", "PASFarm", "PASCode" })
+    SaveManager:SetFolder("ZoneHub/" .. GAME_KEY)
+    SaveManager:BuildConfigSection(tabs.set)
+    ThemeManager:ApplyToTab(tabs.set)
+    local _, saved = ThemeManager:GetDefaultTheme()
+    if not saved then       -- nguoi dung da luu theme rieng thi de yen
+        Library.Options.ThemeManager_ThemeList:SetValue(THEME_NAME)
+    end
 end)
+section("nap cau hinh", function() SaveManager:LoadAutoloadConfig() end)
+task.defer(function() genv[READY_KEY] = true end)
 
 regain()
 pcall(function()
-    Library:Notify({ Title = "ZoneHub", Description = "Gạt BẬT FARM để bắt đầu. Bấm nút tròn để ẩn / hiện menu.", Time = 8 })
+    Library:Notify({ Title = "ZoneHub", Description = GAME_TITLE .. " đã tải xong! Gạt BẬT FARM để bắt đầu.", Time = 6 })
 end)
