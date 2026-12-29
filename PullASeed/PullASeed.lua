@@ -7,7 +7,7 @@
 --
 -- Vong lap chinh (muc 6) la MOT luong duy nhat lam lan luot moi viec, de hai viec khong giat nhan vat.
 
-local VERSION = "1.7.1"
+local VERSION = "1.7.2"
 
 ---------------------------------------------------------------------
 -- 0. GENERATION GUARD -- chiu duoc inject lai nhieu lan
@@ -1859,11 +1859,13 @@ local function bold(text)
     return "<b>" .. tostring(text) .. "</b>"
 end
 
--- Khong dua Icon vao: thanh ben thu gon thi thu vien tu hien chu cai dau cua Title, cung kieu voi nut tron.
+-- Khong co Icon: thanh ben thu gon thi thu vien tu hien chu cai dau cua Title, cung kieu voi nut tron.
 local okIcon, logo = pcall(function() return Library:GetCustomIcon("sprout") end)
-local LOGO = ""      -- ma anh logo ZoneHub, vd "rbxassetid://123"; de trong thi hien chu Z
+-- Logo ZoneHub. Ma nay la Decal (loai 13) nen phai di qua rbxthumb, rbxassetid chi nhan ma Image. De trong thi hien chu Z.
+local LOGO = "rbxthumb://type=Asset&id=138178367131767&w=420&h=420"
 local Window = Library:CreateWindow({
     Title = "ZoneHub", Footer = "discord.gg/zonehub | Pull a Seed v" .. VERSION, Icon = LOGO ~= "" and LOGO or nil,
+    IconSize = UDim2.fromOffset(42, 42),
     NotifySide = "Right", ShowCustomCursor = true, DisableSearch = true, GlobalSearch = false,
     Font = Enum.Font.RobotoMono, CornerRadius = 8, Size = UDim2.fromOffset(760, 605),
     -- Thanh ben chi hien icon; tai icon hong thi mo rong de con doc duoc chu.
@@ -2120,7 +2122,7 @@ section("nut tron", function()
         pic.BackgroundTransparency = 1
         pic.AnchorPoint = Vector2.new(0.5, 0.5)
         pic.Position = UDim2.new(0.5, 0, 0.5, 0)
-        pic.Size = UDim2.new(0.7, 0, 0.7, 0)
+        pic.Size = UDim2.new(1, 0, 1, 0)        -- anh da co san le trong suot
         pic.Image = LOGO
         pic.ZIndex = 51
         pic.Parent = b
