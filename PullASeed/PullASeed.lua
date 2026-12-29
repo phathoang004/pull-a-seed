@@ -7,7 +7,7 @@
 --
 -- Vong lap chinh (muc 6) la MOT luong duy nhat lam lan luot moi viec, de hai viec khong giat nhan vat.
 
-local VERSION = "1.6"
+local VERSION = "1.6.1"
 
 ---------------------------------------------------------------------
 -- 0. GENERATION GUARD -- chiu duoc inject lai nhieu lan
@@ -1790,28 +1790,58 @@ log(string.format("v%s | %s xu | ho %s | o vuon %s", VERSION, U.money(U.coins())
 ---------------------------------------------------------------------
 -- Ghim dung ban 18/12/2026 da thu, de Obsidian doi ma thi menu khong hong theo. Library van tu tai icon tu nhanh main.
 local REPO = "https://raw.githubusercontent.com/deividcomsono/Obsidian/94394938c3130a10dd5932dcf0e261224efc6cd6/"
-regain()
-local okLib, Library = pcall(function()
-    return loadstring(game:HttpGet(REPO .. "Library.lua"))()
-end)
-if not okLib or not Library then
-    warn("[PullASeed] Khong tai duoc Obsidian: " .. tostring(Library))
+-- Mang chap chon hoac tra ve trang loi HTML thi thu lai, toi da 5 lan. Tra ve: thu vien, hoac nil va ly do.
+local function loadLib(name)
+    local why = nil
+    for try = 1, 5 do
+        regain()
+        local ok, body = pcall(function() return game:HttpGet(REPO .. name) end)
+        if not ok or type(body) ~= "string" then
+            why = tostring(body)
+        elseif string.find(string.lower(string.sub(body, 1, 200)), "<!doctype", 1, true)
+            or string.find(string.lower(string.sub(body, 1, 200)), "<html", 1, true) then
+            why = "may chu tra ve trang loi"
+        else
+            local fn, bad = loadstring(body)
+            if fn then
+                local ran, lib = pcall(fn)
+                if ran and lib then
+                    return lib
+                end
+                why = tostring(lib)
+            else
+                why = tostring(bad)
+            end
+        end
+        if try < 5 then
+            task.wait(try)
+        end
+    end
+    return nil, why
+end
+local Library, libErr = loadLib("Library.lua")
+if not alive() then
+    return      -- trong luc cho mang, nguoi dung da chay ban khac
+end
+if not Library then
+    warn("[PullASeed] Khong tai duoc Obsidian: " .. tostring(libErr))
     warn("[PullASeed] Hub van chay. Bat bang getgenv().PASH.ON.farm = true")
     return
 end
 
--- Bang mau: nen xanh dem, diem nhan xanh la. Phai dat truoc CreateWindow.
+-- Bang mau theo NEW_GAME_PLAYBOOK (ZoneHubUI): nen tim dem, diem nhan hong. Phai dat truoc CreateWindow.
+-- Khong nap thang ZoneHubUI: ban do da bo nut noi, DependencyBox va KeyPicker ma menu nay dang dung.
 local COLOR = {
-    good = "#7CE38B", money = "#FFD166", info = "#7CC7FF", dim = "#8CA396", bad = "#FF8080",
+    good = "#A6E3A1", money = "#F9E2AF", info = "#89DCEB", dim = "#A6A3B8", bad = "#F38BA8",
 }
-local PILL_ON, PILL_OFF = Color3.fromRGB(38, 92, 56), Color3.fromRGB(34, 41, 38)
+local PILL_ON, PILL_OFF = Color3.fromRGB(44, 84, 62), Color3.fromRGB(48, 45, 65)
 pcall(function()
     local s = Library.Scheme
-    s.BackgroundColor = Color3.fromRGB(14, 19, 17)
-    s.MainColor = Color3.fromRGB(23, 31, 27)
-    s.AccentColor = Color3.fromRGB(88, 204, 112)
-    s.OutlineColor = Color3.fromRGB(42, 56, 49)
-    s.FontColor = Color3.fromRGB(233, 242, 236)
+    s.BackgroundColor = Color3.fromRGB(30, 30, 46)
+    s.MainColor = Color3.fromRGB(48, 45, 65)
+    s.AccentColor = Color3.fromRGB(245, 194, 231)
+    s.OutlineColor = Color3.fromRGB(87, 82, 104)
+    s.FontColor = Color3.fromRGB(217, 224, 238)
 end)
 local function paint(color, text)
     return '<font color="' .. COLOR[color] .. '">' .. tostring(text) .. "</font>"
@@ -1822,7 +1852,7 @@ end
 
 local Window = Library:CreateWindow({
     Title = "Pull a Seed", Footer = "Pull a Seed Hub  v" .. VERSION, Icon = "sprout", NotifySide = "Right",
-    ShowCustomCursor = true, Font = Enum.Font.GothamMedium, CornerRadius = 10, Size = UDim2.fromOffset(800, 580),
+    ShowCustomCursor = true, DisableSearch = true, GlobalSearch = false, Font = Enum.Font.GothamMedium, CornerRadius = 8, Size = UDim2.fromOffset(800, 580),
     TabButtonsStyle = { Gap = 4, Padding = 6, CornerRadius = 8, Indicator = true, IndicatorWidth = 3, IndicatorHeight = 18 },
 })
 HUB.unload = function()
@@ -2144,7 +2174,7 @@ every(0.5, function()
     end
 end)
 section("Cai dat", function()
-    local SaveManager = loadstring(game:HttpGet(REPO .. "addons/SaveManager.lua"))()
+    local SaveManager = assert(loadLib("addons/SaveManager.lua"))
     SaveManager:SetLibrary(Library)
     SaveManager:SetIgnoreIndexes({ "PASFarm", "PASCode" })
     SaveManager:SetFolder("PullASeedHub")

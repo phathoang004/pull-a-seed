@@ -1,4 +1,4 @@
-# Pull a Seed Hub (bản thử nghiệm 1.6)
+# Pull a Seed Hub (bản thử nghiệm 1.6.1)
 
 Script tự farm cho game **Pull a Seed** trên Roblox. Không cần key.
 
