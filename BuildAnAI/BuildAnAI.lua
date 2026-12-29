@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.4"
+local VERSION = "0.4.1"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -1067,12 +1067,18 @@ function Do.wire()
         Do.wireDiag()
     end
     S.wireWhy = why
+    S.wireSince = why and (S.wireSince or os.clock()) or nil
     S.leads = S.leads or {}
     if not job and lead and ON.wireBuy and ready("lead" .. lead) and (S.leads[lead] or 0) < 3 and #(U.save().Economy.Orders or {}) == 0 then
         rest("lead" .. lead, 90)
         S.leads[lead] = (S.leads[lead] or 0) + 1        -- mua 3 soi ma van khong cam duoc thi thoi
         local ok, code, text = U.call("ShopIntent", "Buy", lead, 1)
         log("mua day " .. lead .. ":", ok and "xong, doi giao" or U.why(code, text))
+        S.leadAt = ok and os.clock() or nil
+        rest("wireDiag", 40)        -- 40 giay ma chua cam duoc thi in lai tinh trang day ra console
+    end
+    if why and S.leadAt and os.clock() - S.leadAt < 90 then
+        S.wireWhy = "đã mua dây dài hơn, đang chờ giao tới cửa"
     end
     if not job then
         return false
@@ -1126,7 +1132,7 @@ function Do.wire()
     end
     S.wired = (S.wired or 0) + (fine and done and 1 or 0)
     if fine and done then
-        S.leads = {}
+        S.leads, S.leadAt, S.rest.build = {}, nil, nil
     end
     for key in pairs(S.rest) do      -- cam xong thi cho nut nguon thu lai ngay
         if string.sub(key, 1, 2) == "pw" then
@@ -1589,7 +1595,7 @@ function Do.buildPlan()
     S.saving = false
     if not ON.wire then
         return nil, "cần bật Tự cắm dây trước"
-    elseif S.wireWhy then
+    elseif S.wireWhy and (S.built or os.clock() - (S.wireSince or 0) < 180) then      -- may cu qua xa, cho 3 phut khong cam duoc: van rap dan dau tien
         return nil, "chờ cắm xong máy cũ (" .. S.wireWhy .. ")"
     end
     local nets, _, room = Do.spots(0)
@@ -2193,17 +2199,21 @@ every("viec", 0.5, function()
         S.wantUp = nil
         Do.upgrade(true)
     end
-    if not ON.farm then
+    if not ON.farm and not ON.build then
         S.status = "chờ bật FARM"
         return
     end
-    S.status = Work.inside() and "trong xưởng Santa" or "đang theo dõi"
-    for _, name in ipairs({ "glitch", "breakers", "wire", "power", "door", "train", "deals", "build", "upgrade", "boxes", "autoJob", "santa" }) do
+    S.status = not ON.farm and "chỉ ráp máy (FARM đang tắt)" or Work.inside() and "trong xưởng Santa" or "đang theo dõi"
+    -- Nguoi dung bat rieng "Tu rap may moi" thi van phai chay duoc: chi lam cac viec cua may, khong huan luyen hay vao xuong.
+    for _, name in ipairs(not ON.farm and { "breakers", "wire", "power", "door", "build" } or { "glitch", "breakers", "wire", "power", "door", "train", "deals", "build", "upgrade", "boxes", "autoJob", "santa" }) do
         local ok, err = pcall(Do[name])
         if not ok and S["err" .. name] ~= tostring(err) then
             S["err" .. name] = tostring(err)
             log("loi " .. name .. ": " .. tostring(err))
         end
+    end
+    if not ON.farm then
+        return
     end
     if ON.sell and ready("sell") and not S.build and not S.waitCard then      -- dang cho rap thi dung ban linh kien vua mua
         rest("sell", 60)
@@ -2227,7 +2237,7 @@ end)
 
 -- So lieu moi phut ra console: Volt luu xuong dia, dung de doi chieu khi nguoi dung bao "xem di".
 every("so lieu", 60, function()
-    if ON.farm then
+    if ON.farm or ON.build then
         local tr = U.train()
         local v = Work.view()
         print(string.format("[BuildAnAI] SO LIEU tien=%.0f thu=%.0f/p dien=%.0f/p gen=%s diem=%s hl=%s compute=%.1f nha=%s hopdong=%d sua=%d cheer=%.0f(%.0f/p) xuong=%s | %s",
@@ -2679,7 +2689,7 @@ section("Tong quan", function()
     label(g, "deal")
     g:AddDivider("Chế độ")
     toggle(g, "BAIFarm", "BẬT FARM", "farm", "Huấn luyện, sửa sự cố, bật máy, làm hợp đồng, xưởng Santa.")
-    toggle(g, "BAIBuild", "Tự ráp máy mới", "build", "Cần bật FARM. Hub tự mua linh kiện, ráp, cắm dây và bật máy. Tốn tiền thật của công ty.")
+    toggle(g, "BAIBuild", "Tự ráp máy mới", "build", "Chạy cả khi FARM tắt. Hub tự mua dây và linh kiện, ráp, cắm dây và bật máy. Tốn tiền thật của công ty.")
     label(g, "build")
     toggle(g, "BAIWork", "Xưởng Santa", "work", "Cần bật FARM. Hub tự vào xưởng nâng máy rồi về.")
     toggle(g, "BAIRewards", "Tự nhận quà miễn phí", "rewards", "Thùng quà hằng ngày và Frost Pass. Chạy cả khi FARM tắt.")
