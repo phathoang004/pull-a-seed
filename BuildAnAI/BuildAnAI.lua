@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.6"
+local VERSION = "0.6.1"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -534,7 +534,7 @@ end
 -- thi dung lai cho ca suc may di phuc vu khach.
 function Do.hold(tr)
     local c = U.num("SiteCompute")
-    if not ON.cash or c <= 0 or not (S.build or S.saving or S.upSaving) then
+    if not ON.cash or c <= 0 or not (S.build or S.saving or S.upSaving or S.needPower and S.splitWhy) then
         return false
     end
     local function rates(paused)
@@ -906,7 +906,7 @@ end
 -- Tim mot day can cam: { sink = {dau day, cong}, source = {dau day, cong} }, ben nao cam roi thi bo trong.
 function Do.wirePlan()
     local net, why, lead = Do.net(), nil, nil
-    S.needPower = false     -- true: co may khong con o nao du suc, xa may cung khong (Do.split dat them bo chia)
+    local need = false      -- S.needPower = true: co may khong con o nao du suc, xa may cung khong (Do.split dat them bo chia)
     local cases = Do.cases()
     table.sort(cases, function(a, b) return (Machine.Compute(a.machine)) > (Machine.Compute(b.machine)) end)
     local pairsOf = {}
@@ -969,7 +969,7 @@ function Do.wirePlan()
                     local plug = sink.plug and net.plugs[sink.plug]
                     local far = plug and Do.other(plug)
                     if sink.type == "Power" and (not plug or far and loose(far)) and not pick(sink, 1e9, draw) then
-                        S.needPower = true
+                        need, S.needPower = true, true
                     end
                     if far and loose(far) then              -- moi cam mot dau vao may
                         for _, w in ipairs(pairsOf) do
@@ -1022,6 +1022,7 @@ function Do.wirePlan()
             end
         end
     end
+    S.needPower = need
     return nil, why, lead
 end
 -- In nhung gi hub thay ra console, de biet vi sao khong cam duoc.
@@ -1658,6 +1659,8 @@ function Do.buildPlan()
     S.saving, S.wantDrop = false, false
     if not ON.wire then
         return nil, "cần bật Tự cắm dây trước"
+    elseif S.needPower then
+        return nil, "chờ có ổ điện cho máy cũ (" .. (S.splitWhy or S.wireWhy or "hết ổ còn đủ điện") .. ")"
     elseif S.wireWhy and (S.built or os.clock() - (S.wireSince or 0) < 180) then      -- may cu qua xa, cho 3 phut khong cam duoc: van rap dan dau tien
         return nil, "chờ cắm xong máy cũ (" .. S.wireWhy .. ")"
     end
@@ -1805,6 +1808,17 @@ function Do.nudge(model)
     Do.part("tra may ve cho cu", at.Position, "PutDown", uid, at)
     return false
 end
+-- Do cao san nha: lay cho thap nhat duoi chan cac may. Do o cho nguoi choi dung thi sai khi dang dung tren be giao hang.
+function Do.floor(skip)
+    local y
+    for _, c in ipairs(Do.cases(true)) do
+        if c.model ~= skip and c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail") then
+            local hit = Mod.Handling.Drop(c.model:GetPivot().Position, 8, { c.model })
+            y = hit and math.min(y or math.huge, hit.Position.Y) or y
+        end
+    end
+    return y
+end
 -- Dat mon dang cam xuong san quanh mot diem. Cho dat do chinh ham cua game tinh (Handling.Drop, Settle), server dung cung ham do de xet.
 function Do.place(model, around, test)
     local H, r = Mod.Handling, U.hrp()
@@ -1815,21 +1829,33 @@ function Do.place(model, around, test)
     end
     local uid, size, floor, sent = model:GetAttribute("Uid"), body.Size, foot.Position.Y, 0
     local case = model:GetAttribute("Kind") == "Case"
+    local room = Do.floor(model) or floor
+    local top = math.max(floor, room)
+    local why = { cao = 0, xa = 0, vuong = 0 }
     for _, dist in ipairs({ 3, 4.5, 6, 8, 10, 13, 16 }) do
         for i = 0, 7 do
             local x, z = math.cos(i * math.pi / 4), math.sin(i * math.pi / 4)
             local at = Vector3.new(around.X + x * dist, floor, around.Z + z * dist)
-            if not test or test(at) then
-                local hit = H.Drop(at + Vector3.new(0, 3, 0), 5, { model })
+            if test and not test(at) then
+                why.xa = why.xa + 1
+            else
+                local hit = H.Drop(Vector3.new(at.X, top + 3, at.Z), 5 + math.abs(floor - room), { model })
+                if hit and math.abs(hit.Position.Y - floor) >= 0.6 and math.abs(hit.Position.Y - room) >= 0.6 then
+                    hit = nil
+                end
+                if not hit then
+                    why.cao = why.cao + 1
+                end
                 local spot
-                for turn = 0, hit and math.abs(hit.Position.Y - floor) < 0.6 and (case and 3 or 0) or -1 do
+                for turn = 0, hit and (case and 3 or 0) or -1 do
                     spot = spot or H.Settle(CFrame.new(hit.Position + Vector3.new(0, size.Y / 2, 0)) * CFrame.Angles(0, turn * math.pi / 2, 0), size, { model })
                     if spot and case and not Do.portClear(spot, size, model) then
                         spot = nil
                     end
                 end
+                why.vuong = why.vuong + (hit and not spot and 1 or 0)
                 if spot then
-                    U.tele(Vector3.new(at.X - x * 4, floor + 3, at.Z - z * 4))
+                    U.tele(Vector3.new(at.X - x * 4, hit.Position.Y + 3, at.Z - z * 4))
                     sent = sent + 1
                     if Do.part("dat xuong", nil, "PutDown", uid, spot) then
                         return true
@@ -1840,6 +1866,7 @@ function Do.place(model, around, test)
             end
         end
     end
+    log(string.format("rap: khong co cho dat quanh (%.0f,%.0f), san %.1f / %.1f: xa day hoac chat %d, sai do cao %d, vuong %d, server tu choi %d", around.X, around.Z, floor, room, why.xa, why.cao, why.vuong, sent))
     return false
 end
 -- Mon bi de len tren thi server tra Covered: nhac thu nam tren (attribute On = Uid mon duoi) ra cho khac truoc.
@@ -1967,7 +1994,11 @@ function Do.split()
             end
         end
     end
-    if #drops == 0 or (S.splitFails or 0) >= 3 then
+    if #drops == 0 then
+        return
+    elseif (S.splitFails or 0) >= 3 then       -- 3 lan khong xong: nghi 5 phut, do dac co the da doi cho
+        S.splitFails = 0
+        rest("split", 300)
         return
     end
     local one = idle[1]
@@ -2008,7 +2039,7 @@ function Do.split()
     S.splitting, S.splitWhy, S.splitGot = true, "đang đặt bộ chia điện", true
     Work.leave()
     S.status = "đặt bộ chia điện"
-    local cases, floor, list = Do.cases(true), foot.Position.Y, {}
+    local cases, floor, list = Do.cases(true), Do.floor(model) or foot.Position.Y, {}
     local function drop(at)        -- o 208 V trong tam day cua bo chia, uu tien o gan nhat
         local best, far
         for _, p in ipairs(drops) do
@@ -2053,6 +2084,9 @@ function Do.split()
             end
             local tried = {}
             for _, e in ipairs(list) do
+                if #tried == 3 then
+                    wide = math.max(body.Size.X, body.Size.Z) + 0.4        -- chat qua thi bot khoang trong quanh bo chia
+                end
                 local fresh = #tried < 6 and not placed
                 for _, t in ipairs(tried) do
                     fresh = fresh and (t - e.at).Magnitude > 3.9
