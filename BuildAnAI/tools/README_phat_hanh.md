@@ -14,7 +14,14 @@ Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
 loadstring(game:HttpGet("https://raw.githubusercontent.com/phathoang004/pull-a-seed/main/BuildAnAI/BuildAnAI.lua"))()
 ```
 
-3. Ở tab **Home** (hình ngôi nhà), gạt **BẬT FARM**.
+3. Ở tab **Home** (hình ngôi nhà), gạt **BẬT FARM**. Chỉ cần gạt một lần, lần sau chạy hub là nó tự farm tiếp.
+
+## Treo máy (mới, phần tự vào lại chưa thử trong game thật)
+
+- Rớt mạng, bị đẩy ra vì đứng yên hoặc server đóng thì hub tự vào lại game và farm tiếp. Executor phải có `queue_on_teleport`.
+- Bị game đuổi (kick), bị cấm hoặc tài khoản đang mở ở máy khác thì hub không tự vào lại.
+- Muốn dừng hẳn thì tắt **BẬT FARM** hoặc bấm **Tắt hub**.
+- Hub hiện tự chơi tới hết Hall 9. Khu sa mạc và trạm vũ trụ chưa làm.
 
 Bấm nút tròn trên đỉnh màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 
@@ -47,7 +54,7 @@ Tùy chỉnh thêm nếu muốn (để 0 là không giới hạn):
 | Không bán món đắt hơn bao nhiêu | Shop |
 | Tự nhập code | Misc |
 
-## Nhà 200 triệu, Hall 9 (mới, chưa thử trong game thật)
+## Nhà 200 triệu, Hall 9 (mới, phần tủ nước chưa thử trong game thật)
 
 Có 225 triệu thì hub tự chuyển sang Hall 9, để còn tiền gắn làm mát và mua tủ đầu tiên. Ở đó hub tự gọi thợ (làm mát mái, vòng nước, mở thêm khu tủ), mua tủ nước, ráp máy chủ nước rồi cắm điện, mạng và ống nước.
 
