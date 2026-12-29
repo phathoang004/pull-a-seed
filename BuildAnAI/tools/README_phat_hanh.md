@@ -1,4 +1,4 @@
-# ZoneHub - Build an AI (bản thử nghiệm 0.12)
+# ZoneHub - Build an AI (bản thử nghiệm 0.13)
 
 Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
 
@@ -33,7 +33,19 @@ Bấm nút tròn trên đỉnh màn hình hoặc phím Ctrl phải để ẩn/hi
 Đi kèm **BẬT FARM**, không cần gạt từng nút. Hub tự mua món còn thiếu, ráp máy, nâng máy, gọi thợ điện, mua ở Frost Shop và chuyển nhà.
 
 > **Chú ý:** hub cũng tự **bán** máy yếu và linh kiện dư để lấy chỗ cho máy mạnh hơn. Đồ giới hạn và đồ đã khóa luôn được giữ.
-> Không muốn vậy thì tắt nút **Tự tối ưu tất cả** ở tab Home, hub chỉ chạy những nút bạn tự bật.
+> Không muốn vậy thì tắt nút **Tự tối ưu tất cả** ở tab Farm, hub chỉ chạy những nút bạn tự bật.
+
+Hub cũng tự tính huấn luyện có đáng không: nếu phải quá 10 giờ mới bù lại số tiền mất đi thì tạm dừng, có thêm máy sẽ chạy tiếp.
+
+Tùy chỉnh thêm nếu muốn (để 0 là không giới hạn):
+
+| Mục | Ở tab |
+|---|---|
+| Số máy tối đa, Hủy dàn đang ráp | Farm |
+| Chỉ huấn luyện nếu hòa vốn trong bao nhiêu giờ | Farm |
+| Luôn giữ lại bao nhiêu tiền | Shop |
+| Không bán món đắt hơn bao nhiêu | Shop |
+| Tự nhập code | Misc |
 
 Nhà 200 triệu (Hall 9) không tự mua, phải bật **Tự chuyển nhà** ở tab Shop.
 
@@ -45,13 +57,13 @@ Các nút này tắt sẵn. Khi FARM và Tự tối ưu tất cả đang bật t
 
 | Chức năng | Ở tab | Lưu ý |
 |---|---|---|
-| Tự ráp máy mới (thử nghiệm) | Home | Chạy cả khi FARM tắt. Tốn nhiều tiền: mua cả dàn linh kiện, ráp, cắm dây rồi bật máy |
+| Tự ráp máy mới (thử nghiệm) | Farm | Chạy cả khi FARM tắt. Tốn nhiều tiền: mua cả dàn linh kiện, ráp, cắm dây rồi bật máy |
 | Tự đặt bộ chia điện ở nhà kho (mới) | Farm | Đi kèm Tự cắm dây. Hết ổ thì mua thêm bộ chia 1.200 đô nếu bật Tự mua dây |
 | Tự dựng tủ rack và máy chủ Corbel N4 (mới) | Farm | Đi kèm Tự ráp máy mới, từ nhà kho nhỏ. Đặt tủ, ráp máy chủ cho card loại tủ, đẩy lên ray, đi dây và bật máy |
 | Tự đặt bộ chia mạng (mới) | Farm | Đi kèm Tự cắm dây. Router sắp hết cổng thì mua bộ chia mạng 60 đô nếu bật Tự mua dây |
 | Tự chuyển nhà (mới) | Shop | Đủ tiền là chuyển. Mọi dây bị rút rồi hub cắm lại |
 | Tự xếp máy thẳng hàng (mới) | Farm | Chỉ chọn chỗ dây tới được. Máy bị bê sẽ tắt khoảng một phút rồi được cắm lại.; dây không tới thì trả máy về chỗ cũ |
-| Tự thay máy cũ (mới) | Home | Đi kèm Tự ráp máy mới. Khi nhà hết chỗ điện hoặc nhiệt thì bán cả máy yếu, kể cả linh kiện bên trong, để lấy chỗ cho máy chủ N4. Không bán máy có đồ đã khóa hoặc đồ giới hạn |
+| Tự thay máy cũ (mới) | Farm | Đi kèm Tự ráp máy mới. Khi nhà hết chỗ điện hoặc nhiệt thì bán cả máy yếu, kể cả linh kiện bên trong, để lấy chỗ cho máy chủ N4. Không bán máy có đồ đã khóa hoặc đồ giới hạn |
 | Tự mua ở Frost Shop (mới) | Event | Tiêu Frostbytes, không dùng Robux |
 | Mua đồ của Santa | Event | Dùng tiền của công ty |
 | Tự nâng máy (thử nghiệm) | Shop | Tốn tiền: mua từng món card, RAM, nguồn, quạt rồi lắp vào máy đang có |
