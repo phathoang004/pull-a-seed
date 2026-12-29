@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.4.2"
+local VERSION = "0.5"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -64,6 +64,7 @@ local ON = {
     wireBuy = true,         -- day ngan qua / het day thi mua 1 soi (6-18 do): thieu day la ca nha khong ra tien
     door = true,            -- mo cua ban cong / cua garage khi may sap lam nong phong
     build = false,          -- tu mua va rap ca dan may: ton nhieu tien, nguoi dung tu bat
+    row = false,            -- tu xep may thang hang: moi may bi be phai cam lai day, tat khoang mot phut
     cash = true,            -- dang de danh mua may thi tam dung huan luyen: ca suc may phuc vu khach, thu gap doi
     upgrade = false,        -- mua va lap card: chuoi lap chua do trong game, nguoi dung tu bat
     work = true,            -- xuong Santa dung tien rieng (Cheer), khong dung tien nha
@@ -1848,8 +1849,232 @@ function Do.settleCase(model, draw)
     Do.part("tra vo may ve cho cu", home.Position, "PutDown", model:GetAttribute("Uid"), home)
     return false
 end
-function Do.buildStop(text)
-    S.build, S.buildStop = nil, text
+-- XEP MAY THANG HANG. Moi may quay cung mot huong, dung sat nhau theo truc Z cua may, mat cam day (-X) cung quay ve mot phia.
+-- Trong moi hang co the xep, chon hang phai be it nhat; may nao dang dung dung cho thi de yen.
+function Do.rowPlan()
+    local H, list, pitch = Mod.Handling, {}, 0
+    for _, c in ipairs(Do.cases(true)) do
+        local body = H.RootOf(c.model)
+        if body and c.model:GetAttribute("State") == "Loose" and not c.model:GetAttribute("Rail") then
+            local at = c.model:GetPivot()
+            table.insert(list, { model = c.model, uid = c.uid, at = at, size = body.Size, floor = at.Position.Y - body.Size.Y / 2 })
+            pitch = math.max(pitch, body.Size.Z)
+        end
+    end
+    if #list < 2 then
+        return nil, "cần ít nhất 2 máy"
+    end
+    pitch = pitch + 0.5
+    local skip, net, nets, powers = {}, Do.net(), {}, {}
+    for _, m in ipairs(list) do
+        table.insert(skip, m.model)
+    end
+    for _, plug in pairs(net.plugs) do      -- day cua may se di theo hoac duoc cam lai, khong tinh la vat can
+        table.insert(skip, plug)
+    end
+    for _, h in ipairs(net.list) do
+        local kind = h:GetAttribute("HostKind")
+        for _, p in ipairs((kind == "Outlet" or kind == "Router" or kind == "PowerStrip") and Do.ports(h) or {}) do
+            if p.role == "Source" and (p.type == "Net" or p.type == "Power") then
+                table.insert(p.type == "Net" and nets or powers, p.at)
+            end
+        end
+    end
+    for _, m in ipairs(list) do        -- day dang cam: be qua tam day thi phai mua soi khac
+        m.cords = {}
+        for _, p in ipairs(Do.ports(Do.caseHost(net, m))) do
+            local plug = p.plug and net.plugs[p.plug]
+            local far = plug and Do.other(plug)
+            if far and far:GetAttribute("State") == "Plugged" then
+                table.insert(m.cords, { at = far:GetPivot().Position, len = tonumber(plug:GetAttribute("Length")) or 12 })
+            end
+        end
+    end
+    local function close(points, at)
+        for _, p in ipairs(points) do
+            if (p - at).Magnitude <= 21 then
+                return true
+            end
+        end
+        return false
+    end
+    -- Mot hang: goc + huong quay. Tra ve danh sach { may, cho dat } va tong quang duong phai be; nil neu co cho khong dat duoc.
+    local function try(origin, floor, turn, first, limit)
+        local face, left, jobs, cost = CFrame.Angles(0, turn, 0), table.clone(list), {}, 0
+        local slots = {}
+        for i = 0, #list - 1 do
+            local at = origin + Vector3.new(math.sin(turn), 0, math.cos(turn)) * ((i - first) * pitch)
+            if not close(nets, at) or not close(powers, at) then
+                return nil
+            end
+            table.insert(slots, at)
+        end
+        for _, at in ipairs(slots) do
+            local pick
+            for k, m in ipairs(left) do
+                local dx, dz = m.at.Position.X - at.X, m.at.Position.Z - at.Z
+                local d = math.sqrt(dx * dx + dz * dz)
+                if not pick or d < pick.d then
+                    pick = { k = k, d = d }
+                end
+            end
+            local m = table.remove(left, pick.k)
+            local hit = H.Drop(Vector3.new(at.X, floor + 3, at.Z), 5, skip)
+            if not hit or math.abs(hit.Position.Y - floor) > 0.3 then
+                return nil
+            end
+            local spot = H.Settle(CFrame.new(Vector3.new(at.X, hit.Position.Y + m.size.Y / 2, at.Z)) * face, m.size, skip)
+            if not spot or H.Clear(spot * CFrame.new(-(m.size.X / 2 + 1), 0, 0), Vector3.new(1.9, m.size.Y * 0.9, m.size.Z * 0.9), skip) ~= true then
+                return nil
+            end
+            local same = pick.d < 0.3 and m.at.LookVector:Dot(spot.LookVector) > 0.99
+            cost = cost + (same and 0 or 10 + pick.d)
+            for _, w in ipairs(same and {} or m.cords) do
+                cost = cost + ((w.at - spot.Position).Magnitude > w.len - 1.5 and 30 or 0)
+            end
+            if cost >= limit then
+                return nil
+            end
+            if not same then
+                table.insert(jobs, { m = m, spot = spot })
+            end
+        end
+        return jobs, cost
+    end
+    local best, bestCost, count = nil, math.huge, 0
+    local function test(origin, floor, turn, first)
+        count = count + 1
+        if count % 25 == 0 then
+            task.wait()
+        end
+        local jobs, cost = try(origin, floor, turn, first, bestCost)
+        if jobs then
+            best, bestCost = jobs, cost
+        end
+    end
+    for _, m in ipairs(list) do
+        local _, own = m.at:ToOrientation()
+        for q = 0, 3 do
+            for first = 0, #list - 1 do
+                test(m.at.Position, m.floor, own + q * math.pi / 2, first)
+            end
+        end
+    end
+    if not best then        -- khong hang nao di qua cho may dang dung: do ca phong quanh router
+        for _, p in ipairs(nets) do
+            for x = -20, 20, 2 do
+                for z = -20, 20, 2 do
+                    for q = 0, 3 do
+                        test(Vector3.new(p.X + x, list[1].floor, p.Z + z), list[1].floor, q * math.pi / 2, 0)
+                    end
+                end
+            end
+            break
+        end
+    end
+    if not best then
+        return nil, "không tìm thấy chỗ trống đủ dài cho " .. #list .. " máy"
+    end
+    return best, nil, #list
+end
+-- once: bam nut. Tu dong thi chi xep khi moi viec khac da yen, vi moi may bi be se tat khoang mot phut.
+function Do.row(once)
+    if not once and (not ON.row or not ready("row")) or not U.free() then
+        return
+    end
+    rest("row", 60)
+    local phase = U.attr("TrainPhase")
+    if S.build or S.waitCard or (U.attr("Glitch") or "") ~= "" or phase == "Test" or phase == "Stretch" or (not once and S.wireRaw and os.clock() - (S.wireSince or 0) < 180) then
+        S.rowText = "đợi hub ráp, cắm dây hoặc thi xong"
+        if once then
+            log("chua xep hang duoc: dang rap may, sua su co hoac dang thi")
+        end
+        return
+    elseif not ON.wire or not ON.power then
+        S.rowText = "cần bật Tự cắm dây và Tự bật máy"
+        return
+    end
+    local jobs, why, total = Do.rowPlan()
+    if not jobs then
+        S.rowText = why
+        rest("row", 600)
+        if once then
+            log("khong xep hang duoc, ly do o tab Farm")
+        end
+        return
+    elseif #jobs == 0 then
+        S.rowText = total .. " máy đã thẳng hàng"
+        return
+    end
+    Work.leave()
+    local r, H = U.hrp(), Mod.Handling
+    local back = r and r.Position
+    if not back then
+        return
+    end
+    S.status = "xếp máy thẳng hàng"
+    S.rowText = "đang xếp " .. #jobs .. " máy"
+    log("xep hang: be " .. #jobs .. "/" .. total .. " may")
+    local moved, fails, aside = 0, 0, 0
+    while #jobs > 0 and fails < 3 and alive() and (U.attr("Glitch") or "") == "" do
+        -- Lam truoc may co cho dich dang trong; cho nao cung vuong nhau thi be tam mot may ra ngoai.
+        local pick
+        for i, j in ipairs(jobs) do
+            if not pick and H.Clear(j.spot, j.m.size, { j.m.model }) == true then
+                pick = i
+            end
+        end
+        local job = jobs[pick or 1]
+        local model, at = job.m.model, job.m.model:GetPivot()
+        if not pick and aside >= #jobs then
+            break
+        end
+        Do.go(at.Position)
+        if not Do.part("nhac may de xep hang", at.Position, "Take", job.m.uid) then
+            fails = fails + 1
+        elseif not pick then
+            aside = aside + 1
+            local ok = Do.place(model, at.Position, function(p)
+                for _, j in ipairs(jobs) do
+                    if (Vector3.new(j.spot.Position.X, p.Y, j.spot.Position.Z) - p).Magnitude < 4.5 then
+                        return false
+                    end
+                end
+                return true
+            end)
+            if not ok then
+                Do.go(at.Position)
+                Do.part("tra may ve cho cu", at.Position, "PutDown", job.m.uid, at)
+                break
+            end
+            table.insert(jobs, table.remove(jobs, 1))
+        else
+            -- Dung phia mat cam day: cho do da chac la trong.
+            U.tele((job.spot * CFrame.new(-(job.m.size.X / 2 + 2), 0, 0)).Position + Vector3.new(0, 1.5, 0))
+            if Do.part("dat may vao hang", nil, "PutDown", job.m.uid, job.spot) then
+                moved = moved + 1
+                table.remove(jobs, pick)
+            else
+                fails = fails + 1
+                Do.go(at.Position)
+                Do.part("tra may ve cho cu", at.Position, "PutDown", job.m.uid, at)
+            end
+        end
+    end
+    U.tele(back)
+    log("xep hang xong " .. moved .. " may, con " .. #jobs)
+    S.rowText = #jobs == 0 and total .. " máy đã thẳng hàng" or "mới xếp được " .. moved .. " máy"
+    if #jobs > 0 then
+        rest("row", 600)
+    end
+    S.leads, S.rest.wire = {}, nil      -- day tuot thi cam lai ngay, can day dai hon thi duoc mua
+    for key in pairs(S.rest) do
+        if string.sub(key, 1, 4) == "wire" or string.sub(key, 1, 2) == "pw" then
+            S.rest[key] = nil
+        end
+    end
+end
+function Do.buildStop(text)    S.build, S.buildStop = nil, text
     S.shout = "Ngừng ráp máy: " .. text .. ". Tắt rồi bật lại công tắc để thử tiếp."
     log("ngung rap may, xem ly do tren menu")
 end
@@ -2241,13 +2466,17 @@ every("viec", 0.5, function()
         S.wantUp = nil
         Do.upgrade(true)
     end
+    if S.wantRow then
+        S.wantRow = nil
+        Do.row(true)
+    end
     if not ON.farm and not ON.build then
         S.status = "chờ bật FARM"
         return
     end
     S.status = not ON.farm and "chỉ ráp máy (FARM đang tắt)" or Work.inside() and "trong xưởng Santa" or "đang theo dõi"
     -- Nguoi dung bat rieng "Tu rap may moi" thi van phai chay duoc: chi lam cac viec cua may, khong huan luyen hay vao xuong.
-    for _, name in ipairs(not ON.farm and { "breakers", "wire", "power", "door", "build" } or { "glitch", "breakers", "wire", "power", "door", "train", "deals", "build", "upgrade", "boxes", "autoJob", "santa" }) do
+    for _, name in ipairs(not ON.farm and { "breakers", "wire", "power", "door", "build", "row" } or { "glitch", "breakers", "wire", "power", "door", "train", "deals", "build", "upgrade", "row", "boxes", "autoJob", "santa" }) do
         local ok, err = pcall(Do[name])
         if not ok and S["err" .. name] ~= tostring(err) then
             S["err" .. name] = tostring(err)
@@ -2764,6 +2993,9 @@ section("Farm", function()
     toggle(p, "BAIWireBuy", "Tự mua dây khi thiếu", "wireBuy", "Mua từng sợi, giá 6 đến 18 đô.")
     toggle(p, "BAIDoor", "Tự mở cửa khi nóng", "door", "Mở cửa ban công hoặc cửa garage để máy không bị chậm vì nóng.")
     toggle(p, "BAIPower", "Tự bật máy đang tắt", "power", "Máy bạn cố ý tắt cũng bị bật lại.")
+    toggle(p, "BAIRow", "Tự xếp máy thẳng hàng", "row", "Xếp khi mọi máy đã cắm dây xong. Máy bị bê sẽ tắt khoảng một phút rồi hub cắm lại.")
+    button(p, "Xếp máy thẳng hàng ngay", function() S.wantRow = true end, false, "Cần FARM hoặc Tự ráp máy mới đang bật để hub cắm lại dây.")
+    label(p, "row")
     toggle(p, "BAIBreaker", "Tự bật lại cầu dao nhảy", "breaker", "Nhảy 3 lần thì thôi, vì mạch đang quá tải.")
     local d = tabs.farm:AddRightGroupbox("Hợp đồng", "mail")
     toggle(d, "BAITake", "Tự nhận tiền khi xong", "dealTake")
@@ -2978,6 +3210,7 @@ every("menu", 0.5, function()
     text.wire = S.wireWhy and paint("bad", S.wireWhy) or paint("dim", "Dây: chưa thấy máy nào hở dây  •  đã cắm " .. (S.wired or 0) .. " sợi")
     text.build = not ON.build and paint("dim", "Tắt") or S.buildStop and paint("bad", "Đã ngừng: " .. S.buildStop)
         or S.build and paint("info", "Đang ráp: " .. tostring(S.build.plan.name) .. string.format(" (+%.0f TF)", S.build.plan.compute)) or paint("dim", S.buildWhy and "Chưa ráp: " .. S.buildWhy or "Đang tính") .. (S.built and "  •  đã ráp " .. S.built or "")
+    text.row = paint("dim", "Xếp hàng: " .. (S.rowText or "chưa xếp"))
     text.up = S.upText
     text.advice = U.num("SiteCompute") <= 0 and paint("bad", "Không máy nào chạy! Kiểm tra dây điện và dây mạng của máy.") or tier and U.cash() >= price * 1.2 and paint("info", "Đủ tiền chuyển lên " .. tier .. ": mở card mạnh hơn (tab Shop)") or S.upText
     text.house = "Đang ở: " .. U.tier() .. "\n" .. (tier and "Kế tiếp: " .. tier .. " " .. paint("money", "$" .. U.money(price)) or paint("dim", "Đã là nhà lớn nhất ở phố"))
