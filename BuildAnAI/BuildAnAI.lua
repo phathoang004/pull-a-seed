@@ -5,7 +5,7 @@
 -- (MonitorController:493-592). Hub hoi truoc bang ham kiem tra cua chinh game roi moi goi server.
 -- Viet tu dump 29/12/2026, chay that lan dau cung ngay: xem BUILDANAI_NOTES.md muc "Da do" va "Chua do".
 
-local VERSION = "0.6.1"
+local VERSION = "0.7"
 local GAME_KEY, GAME_TITLE = "BAI", "Build an AI"
 local GEN_KEY, SG_KEY = "__ZH_" .. GAME_KEY .. "_GEN", "__ZH_" .. GAME_KEY .. "_SG"
 local READY_KEY = "ZH_" .. GAME_KEY .. "_CONFIG_READY"
@@ -59,6 +59,7 @@ local ON = {
     openBox = false,        -- mo thung la do bay ra san: nguoi dung tu bat
     flat = false,
     sell = false,           -- ban la mat do: mac dinh tat
+    move = false,           -- tu chuyen nha khi du tien: ton nhieu tien, moi day bi rut, nguoi dung tu bat
     job = false,            -- goi tho dien ton tien va lam ban lo dien trong luc lam
     wire = true,            -- cam day dien, day mang con ho cho may
     wireBuy = true,         -- day ngan qua / het day thi mua 1 soi (6-18 do): thieu day la ca nha khong ra tien
@@ -771,7 +772,7 @@ function Do.boxes()
         -- Den trang tri, cuon cap: phai mang toi tuong / dau day moi mo duoc (Handling.lua DecorBox, FiberDrum).
         local inner = Machine.Part(tostring(m:GetAttribute("Contains")))
         local sealed = inner and (inner.Kind == "Decor" or inner.Kind == "Fiber" or inner.Kind == "Furnish")
-        local verb = m:GetAttribute("Open") ~= true and ON.openBox and not sealed and "OpenBox" or m:GetAttribute("Open") == true and ON.flat and "Flatten" or nil
+        local verb = m:GetAttribute("Open") ~= true and ON.openBox and not sealed and "OpenBox" or m:GetAttribute("Open") == true and ON.flat and (tonumber(m:GetAttribute("Count")) or 0) <= 0 and (m:GetAttribute("Content") or "") == "" and "Flatten" or nil
         if verb and not covered[uid] and done < 4 and ready("box" .. uid) then
             done = done + 1
             rest("box" .. uid, 120)
@@ -1134,6 +1135,7 @@ function Do.reclaim()
 end
 -- Cam mot day theo job cua Do.wirePlan hoac Do.split.
 function Do.cord(job)
+    S.cordAt = os.clock()
     rest(job.key, 120)
     Work.leave()
     S.status = "cắm dây"
@@ -1448,19 +1450,17 @@ function Do.install(p)
     end
     return done
 end
--- once: bam nut. Tu dong thi mua tung card mot, va thoi mua khi lan lap gan nhat hong hoac card truoc chua lap xong.
-function Do.upgrade(once)
-    if not once and (not ON.upgrade or not ready("upgrade") or S.build) then
+-- Mua tung card mot, va thoi mua khi lan lap gan nhat hong hoac card truoc chua lap xong.
+function Do.upgrade()
+    if not ON.upgrade or not ready("upgrade") or S.build then
         S.upSaving = S.upSaving and ON.upgrade
         return
     end
-    if S.build then
-        log("dang rap may moi, xong moi nang may cu")
-        return
-    end
     rest("upgrade", 15)
-    local p, why = Do.plan()
-    if once then        -- in tinh trang that cua tung may de doi chieu khi card khong lap duoc
+    local p = Do.plan()
+    if ready("upDiag") then
+        rest("upDiag", 900)
+       -- in tinh trang that cua tung may de doi chieu khi card khong lap duoc
         for _, c in ipairs(Do.cases()) do
             local s, cards = Machine.Summary(c.machine), {}
             for _, k in ipairs(Machine.Sockets(c.machine)) do
@@ -1477,9 +1477,6 @@ function Do.upgrade(once)
     end
     if not p then
         S.upSaving = false
-        if once then
-            log("chua co card nao dang nang" .. (why and " (ly do ghi o tab Shop)" or ""))
-        end
         return
     end
     if p.item then
@@ -1488,14 +1485,11 @@ function Do.upgrade(once)
         return
     end
     if S.waitCard or #(U.save().Economy.Orders or {}) > 0 then
-        if once then
-            log("card da mua chua giao toi, doi them")
-        end
         return
     end
     local worth = not S.upFail and p.money > 0 and p.price / p.money <= 120
     S.upSaving = ON.upgrade and worth
-    if not once and (not worth or p.price > U.cash() * Cfg.upPct / 100) then
+    if not worth or p.price > U.cash() * Cfg.upPct / 100 then
         return
     end
     local ok, code, text = U.call("ShopIntent", "Buy", p.id, 1)
@@ -1565,9 +1559,13 @@ function Do.stock()
     for _, m in ipairs(U.parts(function(x) return x:GetAttribute("State") == "Loose" and x:GetAttribute("Kind") ~= "Case" end)) do
         local box = m:GetAttribute("Kind") == "Box"
         local id = m:GetAttribute(box and "Contains" or "PartId")
-        if type(id) == "string" and Machine.Part(id) and not (box and (m:GetAttribute("Open") == true or m:GetAttribute("Flat") == true)) then
+        -- Tu nha kho hang ve theo kien (Bulk.PackOf): Count = so mon con trong kien; mo roi thi tung mon troi len, lay mon nay mon sau len (Holder.Pops).
+        local n = box and tonumber(m:GetAttribute("Count")) or box and m:GetAttribute("Open") == true and 0 or 1
+        if type(id) == "string" and Machine.Part(id) and not (box and m:GetAttribute("Flat") == true) then
             list[id] = list[id] or {}
-            table.insert(list[id], box and #list[id] + 1 or 1, m)
+            for _ = 1, math.min(n, 60) do
+                table.insert(list[id], box and #list[id] + 1 or 1, m)
+            end
         end
     end
     return list
@@ -1659,6 +1657,8 @@ function Do.buildPlan()
     S.saving, S.wantDrop = false, false
     if not ON.wire then
         return nil, "cần bật Tự cắm dây trước"
+    elseif S.rowUndo or os.clock() - (S.cordAt or -1e9) < 15 then     -- day dang tuot: o trong luc nay la o cua may cu, dung tinh cho dan moi
+        return nil, "chờ cắm lại dây cho máy cũ"
     elseif S.needPower then
         return nil, "chờ có ổ điện cho máy cũ (" .. (S.splitWhy or S.wireWhy or "hết ổ còn đủ điện") .. ")"
     elseif S.wireWhy and (S.built or os.clock() - (S.wireSince or 0) < 180) then      -- may cu qua xa, cho 3 phut khong cam duoc: van rap dan dau tien
@@ -1769,6 +1769,19 @@ end
 -- Viec truoc bo do ma tay van cam do (khong tim duoc cho dat): dat xuong truoc da, khong thi moi viec sau deu hong.
 function Do.tidy()
     local held = S.held
+    if S.home ~= U.tier() then       -- sang nha khac: quen het moi thu da biet ve nha cu
+        if S.home then
+            log("da sang nha " .. U.tier() .. ", do lai o dien va cam day tu dau")
+            S.tries, S.badPort, S.leads, S.build, S.buildStop, S.rowUndo, S.rowOff, S.rowRuns = {}, nil, {}, nil, nil, nil, nil, nil
+            S.splitFails, S.splitWhy, S.splitBuy, S.wireSince, S.needPower, S.wantDrop = 0, nil, nil, nil, false, false
+            for key in pairs(S.rest) do
+                if string.sub(key, 1, 4) == "wire" or string.sub(key, 1, 2) == "pw" or key == "split" then
+                    S.rest[key] = nil
+                end
+            end
+        end
+        S.home = U.tier()
+    end
     if not held or not ready("tidy") or not U.free() then
         return
     end
@@ -1902,18 +1915,23 @@ function Do.unbox(box, id)
     for _, m in ipairs(U.parts()) do
         known[m:GetAttribute("Uid")] = true
     end
-    if not Do.uncover(box) then
-        return nil
-    end
-    Do.go(at)
-    if not Do.part("mo thung " .. id, at, "OpenBox", box:GetAttribute("Uid")) then
-        return nil
+    if box:GetAttribute("Open") == true then
+        Do.go(at)       -- kien da mo: cho mon ke tiep troi len
+    else
+        if not Do.uncover(box) then
+            return nil
+        end
+        Do.go(at)
+        if not Do.part("mo thung " .. id, at, "OpenBox", box:GetAttribute("Uid")) then
+            return nil
+        end
     end
     local t0 = os.clock()
     while os.clock() - t0 < 6 do
         task.wait(0.3)
         local m = U.parts(function(x)
-            return (x:GetAttribute("PartId") == id or x:GetAttribute("Kind") == id) and x:GetAttribute("Kind") ~= "Box" and x:GetAttribute("State") == "Loose" and not known[x:GetAttribute("Uid")]
+            return (x:GetAttribute("PartId") == id or x:GetAttribute("Kind") == id) and x:GetAttribute("Kind") ~= "Box" and x:GetAttribute("State") == "Loose"
+                and (not known[x:GetAttribute("Uid")] or box:GetAttribute("Content") == x:GetAttribute("Uid"))
         end)[1]
         if m then
             return m
@@ -2111,6 +2129,7 @@ function Do.split()
     if done then
         log("bo chia dien da cam vao " .. port.host.Name)
         S.splitFails, S.splitWhy, S.splitting, S.wantDrop, S.leads, S.rest.wire, S.rest.build = 0, nil, false, false, {}, nil, nil
+        S.needPower = false      -- cho Do.wirePlan tinh lai, neu khong se mua thua mot bo chia
         for key in pairs(S.rest) do
             if string.sub(key, 1, 4) == "wire" then
                 S.rest[key] = nil
@@ -2332,45 +2351,9 @@ function Do.rowPlan()
     end
     return best, nil, #list
 end
--- once: bam nut. Tu dong thi chi xep khi moi viec khac da yen, vi moi may bi be se tat khoang mot phut.
-function Do.row(once)
-    if not once and (not ON.row or not ready("row")) or not U.free() then
-        return
-    end
-    rest("row", 60)
-    local phase = U.attr("TrainPhase")
-    if S.build or S.waitCard or S.splitting or (U.attr("Glitch") or "") ~= "" or phase == "Test" or phase == "Stretch" or (not once and S.wireRaw and os.clock() - (S.wireSince or 0) < 180) then
-        S.rowText = "đợi hub ráp, cắm dây hoặc thi xong"
-        if once then
-            log("chua xep hang duoc: dang rap may, sua su co hoac dang thi")
-        end
-        return
-    elseif not ON.wire or not ON.power then
-        S.rowText = "cần bật Tự cắm dây và Tự bật máy"
-        return
-    end
-    local jobs, why, total = Do.rowPlan()
-    if not jobs then
-        S.rowText = why
-        rest("row", 600)
-        if once then
-            log("khong xep hang duoc, ly do o tab Farm")
-        end
-        return
-    elseif #jobs == 0 then
-        S.rowText = total .. " máy đã thẳng hàng"
-        return
-    end
-    Work.leave()
-    local r, H = U.hrp(), Mod.Handling
-    local back = r and r.Position
-    if not back then
-        return
-    end
-    S.status = "xếp máy thẳng hàng"
-    S.rowText = "đang xếp " .. #jobs .. " máy"
-    log("xep hang: be " .. #jobs .. "/" .. total .. " may")
-    local moved, fails, aside = 0, 0, 0
+-- Be tung may toi cho cua no. jobs = { { m = { model, uid, size }, spot = CFrame }, ... }; tra ve so may da be, jobs con lai la chua be duoc.
+function Do.shift(jobs)
+    local H, moved, fails, aside = Mod.Handling, 0, 0, 0
     while #jobs > 0 and fails < 3 and alive() and (U.attr("Glitch") or "") == "" do
         -- Lam truoc may co cho dich dang trong; cho nao cung vuong nhau thi be tam mot may ra ngoai.
         local pick
@@ -2416,18 +2399,101 @@ function Do.row(once)
             end
         end
     end
-    U.tele(back)
-    log("xep hang xong " .. moved .. " may, con " .. #jobs)
-    S.rowText = #jobs == 0 and total .. " máy đã thẳng hàng" or "mới xếp được " .. moved .. " máy"
-    if #jobs > 0 then
-        rest("row", 600)
-    end
     S.leads, S.rest.wire = {}, nil      -- day tuot thi cam lai ngay, can day dai hon thi duoc mua
     for key in pairs(S.rest) do
         if string.sub(key, 1, 4) == "wire" or string.sub(key, 1, 2) == "pw" then
             S.rest[key] = nil
         end
     end
+    return moved
+end
+-- Chi xep khi MOI may du mon deu dang chay (nha moi thi cam day xong het da). Xep xong 3 phut ma co may khong chay lai duoc
+-- thi be tat ca ve cho cu, noi day da tung toi, va thoi xep o nha nay.
+function Do.row()
+    if not ON.row then
+        S.rowOff, S.rowRuns = nil, nil       -- tat roi bat lai = thu lai tu dau
+        return
+    elseif not ready("row") or not U.free() then
+        return
+    end
+    rest("row", 10)
+    local phase = U.attr("TrainPhase")
+    local busy = S.build or S.waitCard or S.splitting or S.held or (U.attr("Glitch") or "") ~= "" or phase == "Test" or phase == "Stretch"
+    local undo, off, dead = S.rowUndo, 0, 0
+    for _, c in ipairs(Do.cases()) do
+        if not c.on and Do.boots(c.machine) then
+            off = off + 1
+            dead = dead + (undo and undo.on[c.uid] and 1 or 0)
+        end
+    end
+    if undo and dead == 0 then
+        log("xep hang on: moi may chay lai het")
+        S.rowUndo, undo = nil, nil
+    end
+    if busy then
+        S.rowText = "đợi hub ráp, cắm dây hoặc thi xong"
+        return
+    elseif not ON.wire or not ON.power then
+        S.rowText = "cần bật Tự cắm dây và Tự bật máy"
+        return
+    elseif undo and os.clock() - undo.at < 180 then
+        S.rowText = "đang cắm lại dây cho " .. dead .. " máy"
+        return
+    elseif not undo and S.rowOff then
+        S.rowText = S.rowOff
+        return
+    elseif not undo and off > 0 then
+        S.rowText = "đợi " .. off .. " máy có điện, có mạng rồi mới xếp"
+        return
+    end
+    local r = U.hrp()
+    local back = r and r.Position
+    if not back then
+        return
+    end
+    if undo then
+        S.rowUndo, S.rowOff = nil, "đã trả máy về chỗ cũ vì dây không tới. Tắt rồi bật lại để thử nữa"
+        log("xep hang: " .. dead .. " may khong chay lai duoc, tra ve cho cu")
+        Work.leave()
+        S.status = "trả máy về chỗ cũ"
+        Do.shift(undo.jobs)
+        U.tele(back)
+        return
+    end
+    local jobs, why, total = Do.rowPlan()
+    if not jobs then
+        S.rowText = why
+        rest("row", 600)
+        return
+    elseif #jobs == 0 then
+        S.rowText = total .. " máy đã thẳng hàng"
+        rest("row", 60)
+        return
+    end
+    -- Dat vao hang roi lai phai xe ra vi vuong cho cam: dung lap mai, moi lan be la mot lan tat may.
+    S.rowRuns = S.rowRuns or {}
+    S.rowRuns[total] = (S.rowRuns[total] or 0) + 1
+    if S.rowRuns[total] > 3 then
+        S.rowOff = "đã thử 3 lần, chỗ này không xếp thẳng được. Tắt rồi bật lại để thử nữa"
+        return
+    end
+    undo = { at = os.clock(), on = {}, jobs = {} }
+    for _, c in ipairs(Do.cases()) do
+        undo.on[c.uid] = c.on or nil
+    end
+    for _, j in ipairs(jobs) do
+        table.insert(undo.jobs, { m = j.m, spot = j.m.at })
+    end
+    Work.leave()
+    S.status = "xếp máy thẳng hàng"
+    S.rowText = "đang xếp " .. #jobs .. " máy"
+    log("xep hang: be " .. #jobs .. "/" .. total .. " may")
+    local moved = Do.shift(jobs)
+    U.tele(back)
+    undo.at = os.clock()
+    S.rowUndo = moved > 0 and undo or nil
+    log("xep hang xong " .. moved .. " may, con " .. #jobs)
+    S.rowText = #jobs == 0 and total .. " máy đã thẳng hàng" or "mới xếp được " .. moved .. " máy"
 end
 function Do.buildStop(text)    S.build, S.buildStop = nil, text
     S.shout = "Ngừng ráp máy: " .. text .. ". Tắt rồi bật lại công tắc để thử tiếp."
@@ -2703,6 +2769,25 @@ function Do.nextHome()
     return tier, tier and Mod.Moving.Price(tier)
 end
 
+function Do.move()
+    if not ON.move or not ready("move") or S.build or S.waitCard or S.held then
+        return
+    end
+    rest("move", 30)
+    local tier, price = Do.nextHome()
+    if not tier or not price or U.cash() < price then
+        return
+    end
+    local can, code, text = Mod.Moving.CanBuy(tier, { Loaded = true, HasTemplate = true, Tier = U.tier(), Cash = U.cash(),
+        RunPhase = U.attr("TrainPhase"), ContractorJob = U.attr("ContractorJob") })
+    if can then
+        Work.leave()
+        can, code, text = U.call("PremisesIntent", "Buy", tier)
+    end
+    log("chuyen nha " .. tier .. ":", can and "xong" or U.why(code, text))
+    rest("move", can and 60 or 120)
+end
+
 -- Santa dung o vong xoay 5 phut dau moi 10 phut; server chi ban khi dung trong 32 studs (Santa.lua Reach).
 function Do.santa()
     if not ON.santa or not Mod.Santa or not ready("santa") or not U.free() then
@@ -2817,21 +2902,13 @@ end
 
 -- Moi viec co the di chuyen nhan vat nam chung MOT vong, de hai viec khong giat nhau. Moi viec loi rieng.
 every("viec", 0.5, function()
-    if S.wantUp then        -- nut "Lap card": chay trong vong nay de khong giat nhau voi viec khac
-        S.wantUp = nil
-        Do.upgrade(true)
-    end
-    if S.wantRow then
-        S.wantRow = nil
-        Do.row(true)
-    end
     if not ON.farm and not ON.build then
         S.status = "chờ bật FARM"
         return
     end
     S.status = not ON.farm and "chỉ ráp máy (FARM đang tắt)" or Work.inside() and "trong xưởng Santa" or "đang theo dõi"
     -- Nguoi dung bat rieng "Tu rap may moi" thi van phai chay duoc: chi lam cac viec cua may, khong huan luyen hay vao xuong.
-    for _, name in ipairs(not ON.farm and { "tidy", "breakers", "wire", "split", "gather", "power", "door", "build", "row" } or { "glitch", "tidy", "breakers", "wire", "split", "gather", "power", "door", "train", "deals", "build", "upgrade", "row", "boxes", "autoJob", "santa" }) do
+    for _, name in ipairs(not ON.farm and { "tidy", "breakers", "wire", "split", "gather", "power", "door", "build", "row" } or { "glitch", "tidy", "breakers", "wire", "split", "gather", "power", "door", "train", "deals", "build", "upgrade", "row", "boxes", "autoJob", "santa", "move" }) do
         local ok, err = pcall(Do[name])
         if not ok and S["err" .. name] ~= tostring(err) then
             S["err" .. name] = tostring(err)
@@ -3289,10 +3366,10 @@ for _, t in ipairs({
     section("tab " .. t[1], function() tabs[t[1]] = Window:AddTab(t[2], t[3], t[4]) end)
 end
 -- Nut bam: chay o luong rieng de khong treo menu. double = phai bam hai lan, dung cho viec mat tien / mat do.
-local function button(box, text, fn, double, tip)
+local function button(box, text, fn, tip)
     regain()
     local busy = false      -- bam lien tay khong duoc chay hai ban cung luc (log 29/12: moi code gui hai lan)
-    box:AddButton({ Text = text, DoubleClick = double == true, Tooltip = tip, Func = function()
+    box:AddButton({ Text = text, Tooltip = tip, Func = function()
         if busy then
             return
         end
@@ -3348,8 +3425,7 @@ section("Farm", function()
     toggle(p, "BAIWireBuy", "Tự mua dây khi thiếu", "wireBuy", "Dây giá 6 đến 18 đô. Ở nhà kho, hết ổ điện thì mua thêm bộ chia 1.200 đô.")
     toggle(p, "BAIDoor", "Tự mở cửa khi nóng", "door", "Mở cửa ban công hoặc cửa garage để máy không bị chậm vì nóng.")
     toggle(p, "BAIPower", "Tự bật máy đang tắt", "power", "Máy bạn cố ý tắt cũng bị bật lại.")
-    toggle(p, "BAIRow", "Tự xếp máy thẳng hàng", "row", "Xếp khi mọi máy đã cắm dây xong. Máy bị bê sẽ tắt khoảng một phút rồi hub cắm lại.")
-    button(p, "Xếp máy thẳng hàng ngay", function() S.wantRow = true end, false, "Cần FARM hoặc Tự ráp máy mới đang bật để hub cắm lại dây.")
+    toggle(p, "BAIRow", "Tự xếp máy thẳng hàng", "row", "Cần bật FARM hoặc Tự ráp máy mới. Chỉ xếp khi mọi máy đang chạy. Máy bị bê tắt khoảng một phút rồi hub cắm lại; nếu dây không tới thì hub trả máy về chỗ cũ.")
     label(p, "row")
     toggle(p, "BAIBreaker", "Tự bật lại cầu dao nhảy", "breaker", "Nhảy 3 lần thì thôi, vì mạch đang quá tải.")
     local d = tabs.farm:AddRightGroupbox("Hợp đồng", "mail")
@@ -3415,48 +3491,21 @@ section("Shop", function()
         { "Ổ cứng", "Storage" }, { "Nguồn", "Psu" }, { "Quạt", "Fan" } }
     dropdown(s, "BAISellKind", "Loại", "sellKind", KINDS)
     label(s, "sell")
-    button(s, "Bán hết loại này (bấm 2 lần)", function()
-        if not Do.sell() then
-            log("khong co mon nao ban duoc")
-        end
-    end, true, "Chỉ bán món nằm rời ngoài thùng. Không bán món đã khóa, vỏ máy, hay card mạnh hơn card đang lắp.")
-    toggle(s, "BAISell", "Tự bán mỗi phút", "sell", "CẨN THẬN: bán là mất đồ. Chỉ bán loại đang chọn ở trên.")
+    toggle(s, "BAISell", "Tự bán loại này", "sell", "CẨN THẬN: bán là mất đồ. Cần bật FARM, bán mỗi phút một lần. Chỉ bán món nằm rời; không bán món đã khóa, vỏ máy, hay card mạnh hơn card đang lắp.")
 
     local u = tabs.shop:AddRightGroupbox("Nâng máy (thử nghiệm)", "cpu")
     label(u, "up")
-    button(u, "Lắp hoặc mua món tốt nhất (bấm 2 lần)", function() S.wantUp = true end, true,
-        "Card, RAM hoặc nguồn. Có sẵn trong nhà thì lắp, không có thì mua, giao tới rồi bấm lần nữa để lắp.")
-    toggle(u, "BAIUp", "Tự nâng máy", "upgrade", "Cần bật FARM. Mua card, RAM, nguồn từng món một; lắp hỏng thì ngừng mua.")
+    toggle(u, "BAIUp", "Tự nâng máy", "upgrade", "Cần bật FARM. Có sẵn trong nhà thì lắp, không có thì mua từng món (card, RAM, nguồn) rồi lắp; lắp hỏng thì ngừng mua.")
     slider(u, "BAIUpPct", "Chi tối đa mỗi món", "upPct", 5, 100, "% số tiền")
     slider(u, "BAIBuildPct", "Chi tối đa mỗi dàn máy mới", "buildPct", 5, 100, "% số tiền")
 
     local c = tabs.shop:AddRightGroupbox("Thợ điện", "plug")
     label(c, "job")
-    button(c, "Gọi thợ làm việc kế tiếp (bấm 2 lần)", function()
-        local job = Do.jobs()[1]
-        if job then
-            Do.order(job)
-        else
-            log("khong con viec nao de goi tho")
-        end
-    end, true)
-    toggle(c, "BAIJob", "Tự gọi thợ", "job", "Làm lần lượt từ việc rẻ nhất.")
+    toggle(c, "BAIJob", "Tự gọi thợ", "job", "Cần bật FARM. Làm lần lượt từ việc rẻ nhất, khi giá không quá mức chi tối đa bên dưới.")
     slider(c, "BAIJobPct", "Chi tối đa", "jobPct", 5, 100, "% số tiền")
     local h = tabs.shop:AddRightGroupbox("Chuyển nhà", "home")
     label(h, "house")
-    button(h, "Chuyển lên nhà kế tiếp (bấm 2 lần)", function()
-        local tier = Do.nextHome()
-        if not tier then
-            log("dang o nha lon nhat tren pho nay")
-            return
-        end
-        local can, code, text = Mod.Moving.CanBuy(tier, { Loaded = true, HasTemplate = true, Tier = U.tier(), Cash = U.cash(),
-            RunPhase = U.attr("TrainPhase"), ContractorJob = U.attr("ContractorJob") })
-        if can then
-            can, code, text = U.call("PremisesIntent", "Buy", tier)
-        end
-        log("chuyen nha " .. tier .. ":", can and "xong" or U.why(code, text))
-    end, true, "Chuyển xong mọi dây bị rút ra, bạn phải tự cắm lại.")
+    toggle(h, "BAIMove", "Tự chuyển nhà", "move", "Cần bật FARM. Đủ tiền là chuyển lên nhà kế tiếp. Chuyển xong mọi dây bị rút, hub cắm lại nếu Tự cắm dây đang bật.")
 end)
 
 section("Su kien", function()
@@ -3496,7 +3545,7 @@ section("Tien ich", function()
                 task.wait(1.5)
             end
         end
-    end, false, "Có 7 code. Code tăng tốc chỉ chạy 10-15 phút, nên nhập lúc đang chơi.")
+    end, "Có 7 code. Code tăng tốc chỉ chạy 10-15 phút, nên nhập lúc đang chơi.")
     local m = tabs.misc:AddRightGroupbox("Khác", "settings")
     toggle(m, "BAIAfk", "Chống AFK", "antiAfk")
     regain()
