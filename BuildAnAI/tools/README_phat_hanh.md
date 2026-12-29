@@ -1,4 +1,4 @@
-# ZoneHub - Build an AI (bản thử nghiệm 0.14)
+# ZoneHub - Build an AI (bản thử nghiệm 0.15)
 
 Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
 
@@ -47,7 +47,12 @@ Tùy chỉnh thêm nếu muốn (để 0 là không giới hạn):
 | Không bán món đắt hơn bao nhiêu | Shop |
 | Tự nhập code | Misc |
 
-Nhà 200 triệu (Hall 9) không tự mua, phải bật **Tự chuyển nhà** ở tab Shop.
+## Nhà 200 triệu, Hall 9 (mới, chưa thử trong game thật)
+
+Có 225 triệu thì hub tự chuyển sang Hall 9, để còn tiền gắn làm mát và mua tủ đầu tiên. Ở đó hub tự gọi thợ (làm mát mái, vòng nước, mở thêm khu tủ), mua tủ nước, ráp máy chủ nước rồi cắm điện, mạng và ống nước.
+
+> **Chú ý:** máy thường không còn chỗ cắm ở Hall 9 sẽ bị bán, trừ đồ giới hạn và đồ đã khóa.
+> Chưa muốn chuyển thì đặt mục **Luôn giữ lại** ở tab Shop cao hơn số tiền đang có. Lưu ý hub cũng sẽ ngừng mua mọi thứ khác.
 
 Thùng quà hằng ngày, Frost Pass và chống AFK chạy cả khi FARM tắt.
 
