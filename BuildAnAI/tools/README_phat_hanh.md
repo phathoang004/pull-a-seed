@@ -1,4 +1,4 @@
-# ZoneHub - Build an AI (bản thử nghiệm 0.20)
+# ZoneHub - Build an AI (bản thử nghiệm 0.21)
 
 Script tự farm cho game **Build an AI** trên Roblox. Không cần key.
 
