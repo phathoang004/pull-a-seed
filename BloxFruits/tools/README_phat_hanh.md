@@ -1,9 +1,9 @@
-# ZoneHub - Blox Fruits (bản thử nghiệm 2.6)
+# ZoneHub - Blox Fruits (bản thử nghiệm 2.7)
 
 Script tự farm cho game **Blox Fruits** trên Roblox. Không cần key.
 
 > **Lưu ý:** dùng script là trái luật Roblox và luật game, tài khoản có thể bị khóa. Nên dùng acc phụ.
-> **Bản 2.6 mới chỉ chạy trong giả lập, chưa chạy trong game thật.** Có thể còn lỗi.
+> **Bản 2.7 mới chỉ chạy trong giả lập, chưa chạy trong game thật.** Có thể còn lỗi.
 
 ## Cách chạy
 
@@ -19,7 +19,8 @@ Nút tròn trên màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 
 ## Tự làm khi bật FARM
 
-- Nhận nhiệm vụ hợp level ở sea đang đứng, gom quái thành một chùm rồi đánh.
+- Nhận nhiệm vụ cao nhất mà level của bạn nhận được ở sea đang đứng, gom quái thành một chùm rồi đánh.
+- Luyện level là việc chính: xong 5 nhiệm vụ mới làm việc phụ một lúc (Elite, lấy đồ, boss, nhặt trái).
 - Cộng điểm, bật Buso, nhập code 2x EXP, chống AFK.
 - Mua Buso và võ mạnh hơn khi đủ Beli. Võ nâng cấp như Godhuman, Dragon Talon, Superhuman (mới) tốn 2,5 đến 5 triệu Beli, đa số kèm 5.000 Fragment; hub chỉ mua khi thầy chịu dạy.
 - Sea 3, từ level 2600: đi tàu ngầm xuống Submerged để farm (mới). Phải hạ boss đảo Tiki trước.
@@ -40,6 +41,7 @@ Nút tròn trên màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 | Farm ở Lâu đài ma để lấy xương rồi tự đổi món ngẫu nhiên (Sea 3, level 1975) | Home |
 | Farm ở Đảo bánh rồi gọi và đánh Cake Prince (Sea 3, level 2200) | Home |
 | Farm nguyên liệu Sea 3: đồ cho Godhuman, Conjured Cocoa, Scrap Metal và vài loại khác (mới) | Home |
+| Đổi cách chọn nhiệm vụ: đúng level (mặc định) hoặc EXP nhanh nhất | Home |
 | Nhặt rương kiếm Beli | Home |
 | Tự đi raid và thức tỉnh chiêu (thử nghiệm, level 1100). Tốn 100.000 Beli mỗi lần | Boss |
 | Dùng chiêu Z X C V | Farm |

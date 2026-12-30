@@ -18,7 +18,7 @@
     chay duoc chinh file nay ngoai game. Giu nguyen dieu do khi sua.
 ]]
 
-local VERSION = "2.6"
+local VERSION = "2.7"
 local GAME_KEY, GAME_TITLE = "BF", "Blox Fruits"
 local SG_KEY, READY_KEY = "__ZH_BF_SG", "ZH_BF_CONFIG_READY"
 
@@ -100,6 +100,13 @@ local defaultConfig = {
     -- xuong; "cake" = quest CakeQuest (Lv 2200+) va goi Cake Prince; "chest" = nhat ruong, het ruong thi farm quest.
     -- Chua du level hoac o sea khac thi tu ve auto.
     farmPlace = "auto",
+    -- "level" = nhan quest co LevelReq cao nhat ma level hien tai nhan duoc (nguoi dung yeu cau 30/12/2026, CLAUDE.md D8).
+    -- "exp" = quest nhieu Exp moi giay nhat theo so do, co the la quest thap hon level.
+    questMode = "level",
+    -- Luyen level la viec chinh: xong ngan nay quest moi mo mot luot viec phu (Elite, lay do, boss, trai roi) dai sideSec
+    -- giay. 0 = viec phu luc nao cung chen duoc. Log that ban 2.6: vua bat len la di hoi Elite, chua nhan quest level nao.
+    questsPerSide = 5,
+    sideSec = 300,
 
     -- Chip raid: Flame, Ice, Quake, Light, Dark, Spider, Magma, Buddha, Sand (100.000 Beli), Phoenix, Dough (1.000 Fragment).
     raidChip = "Flame",
@@ -703,6 +710,12 @@ function Quest.pick()
         end
     end
     if not best then return nil end
+    if Cfg.questMode == "level" and not only and not want then
+        for _, c in ipairs(list) do
+            if c.levelReq > best.levelReq or (c.levelReq == best.levelReq and c.dist < best.dist) then best = c end
+        end
+        return best
+    end
     -- Hon chua toi 3% thi dung doi cho, tranh nhay qua nhay lai giua hai quest.
     if cur and best.key ~= cur.key and best.score < cur.score * 1.03 then best = cur end
     -- Chon xong cho farm roi moi xet quai con hay het: quanh do co quest khac dang du quai thi lam no trong luc cho.
@@ -2055,7 +2068,7 @@ function Farm.work(a)
     end
 
     Farm.emptySince = Farm.emptySince or os.clock()
-    if os.clock() - Farm.emptySince > Cfg.emptyTimeout then
+    if os.clock() - Farm.emptySince > (Elite.is(a.mob) and 15 or Cfg.emptyTimeout) then
         Farm.emptySince = nil
         local key = c and c.key or tostring(a.internal)
         Quest.abandon("khong thay con " .. tostring(a.mob) .. " nao")
@@ -2105,7 +2118,7 @@ function Farm.step(a)
         return
     end
     Farm.emptySince = nil
-    if Shop.errand() then return end
+    if (Cfg.questsPerSide <= 0 or S.quests > 0) and Shop.errand() then return end      -- quest dau tien truoc, mua sam sau
     local q = Quest.pick()
     S.quest = q
     if not q then return Farm.idle() end
@@ -2857,7 +2870,13 @@ function Elite.step(a)
         if not Npc.find("Elite Hunter", true) then return false end
         S.step = "nhan nhiem vu Elite Hunter"
         if not Npc.go("Elite Hunter") then return true end
-        log("Elite Hunter -> " .. tostring(R.commF("EliteHunter")) .. " | dang song: " .. tostring(name))
+        local said = tostring(R.commF("EliteHunter"))
+        log("Elite Hunter -> " .. said .. " | dang song: " .. tostring(name))
+        -- Log that 30/12/2026: "... news about Deandre roaming around ... last seen near Floating Turtle." ma khong co marker nao.
+        local isle = said:match("last seen near (.-)%.")
+        for _, n in ipairs(Elite.names) do
+            if isle and said:find(n, 1, true) then Farm.seen[n] = Map.find(isle) end
+        end
         Elite.count = tonumber(R.commF("EliteHunter", "Progress")) or Elite.count
         Elite.asked = os.clock()
         local t0 = os.clock()
@@ -3744,7 +3763,7 @@ function Item.step()
                 log("lay do:", name, "da xong")
                 Item.done[name] = true
             elseif step then
-                S.step = "lay do " .. name .. ": " .. step
+                S.step, Item.busyAt = "lay do " .. name .. ": " .. step, os.clock()
                 if step == Item.last[name] then Item.same[name] = Item.same[name] + 1 else Item.same[name] = 1 end
                 if Item.last[name] ~= step then log(S.step) end
                 Item.last[name] = step
@@ -3930,6 +3949,22 @@ function Kai.try(name, fn, a)
     return false
 end
 
+-- Toi luot viec phu chua. Dang do mot chuoi lay do (vi du dang trong dia nguc) thi cho lam tiep, toi da gap 4 lan sideSec.
+Kai.sideBase, Kai.sideAt = 0, nil
+function Kai.side()
+    if Cfg.questsPerSide <= 0 or Cfg.farmPlace ~= "auto" then return true end
+    local now = os.clock()
+    if not Kai.sideAt then
+        if S.quests - Kai.sideBase < Cfg.questsPerSide then return false end
+        Kai.sideAt = now
+        log("xong " .. S.quests - Kai.sideBase .. " quest, toi luot viec phu")
+    end
+    local spent = now - Kai.sideAt
+    if spent < Cfg.sideSec or (spent < Cfg.sideSec * 4 and now - (Item.busyAt or -99) < 5) then return true end
+    Kai.sideAt, Kai.sideBase = nil, S.quests
+    return false
+end
+
 -- Cac viec chen giua hai quest.
 function Kai.extra(a)
     if a then return false end
@@ -4030,8 +4065,10 @@ function Kai.tick()
     end
     -- Mo sea chi lam giua hai quest: xong quest roi di luon, khoi mat cong bay ve lam tiep.
     if on("unlock") and not (a and on("farm") and a.internal ~= "BartiloQuest") and Kai.progress() then return end
-    if on("elite") and Kai.try("Elite", Elite.step, a) then return end
-    if Kai.extra(a) then return end
+    local side = Kai.side()
+    -- Dang giu quest Elite roi thi lam cho xong, khong cho toi luot.
+    if on("elite") and (side or (a and (a.unknown or Elite.is(a.mob)))) and Kai.try("Elite", Elite.step, a) then return end
+    if side and Kai.extra(a) then return end
     if on("farm") then
         Farm.step(a)
     else
@@ -4605,11 +4642,13 @@ section("Tong quan", function()
     g:AddDivider("Chế độ")
     toggle(g, "BFKaitun", "BẬT FARM", "kaitun",
         "Chỉ cần nút này. Hub nhận nhiệm vụ theo level, gom quái rồi đánh, cộng điểm, bật Haki, mua võ, nhập code tăng EXP và săn Elite ở Sea 3.")
-    dropdown(g, "BFPlace", "Farm ở đâu", "farmPlace", { { "Tự chọn (EXP nhanh nhất)", "auto" }, { "Lâu đài ma (lấy xương)", "bones" },
+    dropdown(g, "BFPlace", "Farm ở đâu", "farmPlace", { { "Theo level", "auto" }, { "Lâu đài ma (lấy xương)", "bones" },
         { "Đảo bánh (gọi Cake Prince)", "cake" }, { "Nhặt rương (kiếm Beli)", "chest" },
         { "Nguyên liệu Godhuman (Sea 3)", "god" }, { "Conjured Cocoa (Sea 3)", "cocoa" }, { "Scrap Metal (Sea 3)", "scrap" },
         { "Mini Tusk (Sea 3)", "tusk" }, { "Demonic Wisp (Sea 3)", "wisp" } },
-        "Lâu đài ma cần Sea 3 và level 1975, Đảo bánh cần Sea 3 và level 2200. Chưa đủ thì hub vẫn farm chỗ tốt nhất.")
+        "Lâu đài ma cần Sea 3 và level 1975, Đảo bánh cần Sea 3 và level 2200. Chưa đủ thì hub vẫn farm theo level.")
+    dropdown(g, "BFQuestMode", "Chọn nhiệm vụ", "questMode", { { "Đúng level hiện có", "level" }, { "EXP nhanh nhất", "exp" } },
+        "Đúng level: nhận nhiệm vụ cao nhất mà level của bạn nhận được. EXP nhanh nhất: có thể chọn quái thấp hơn level nếu lên nhanh hơn.")
     label(g, "herd")
 
     local n = tabs.home:AddRightGroupbox("Nhân vật", "user")
