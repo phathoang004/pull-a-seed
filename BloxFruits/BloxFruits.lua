@@ -8,7 +8,7 @@
       Da do trong game : nhan quest, bay, danh quai thuong o Prison + Colosseum, Lv 190-296
                          (ban 1.0, log Volt 27/12/2026: 46/46 StartQuest = 0, xem NOTES muc 7).
                          Ban 2.0 vao Underwater City duoc nhung ket o do va hong nua menu.
-                         BAN 2.1 DEN 2.5 CHUA CHAY TRONG GAME LAN NAO.
+                         BAN 2.1 DEN 2.6 CHUA CHAY TRONG GAME LAN NAO.
       Doc tu dump      : mo Sea 2 / Sea 3, cong dich chuyen, nut Home, code, Buso, trai ac quy, nhip danh
       Chua xac minh    : gom quai, bao trung ca bay (hub tu do roi ghi ra log), NOTES muc 6
 
@@ -18,7 +18,7 @@
     chay duoc chinh file nay ngoai game. Giu nguyen dieu do khi sua.
 ]]
 
-local VERSION = "2.5"
+local VERSION = "2.6"
 local GAME_KEY, GAME_TITLE = "BF", "Blox Fruits"
 local SG_KEY, READY_KEY = "__ZH_BF_SG", "ZH_BF_CONFIG_READY"
 
@@ -200,8 +200,8 @@ local defaultConfig = {
     ------------------------------------------------------------ QUEST
     -- Quest boss: boss co the chua song va lam auto dung cho (CLAUDE.md D5).
     skipBossQuest = true,
-    -- Quest Submerged (Lv 2600+) can di tau ngam va ha boss Tiki, hub chua lam.
-    skipSubmerged = true,
+    -- true = khong bao gio di tau ngam toi Submerged (quest Lv 2600+), o lai farm Tiki.
+    skipSubmerged = false,
     -- Uoc luong ban dau cho moi con va moi vong. Khop voi so da do: 8 con * 5s + 8s = 48s.
     -- Hub tu thay bang so do duoc sau vai quest.
     questKillSec = 5,
@@ -635,23 +635,47 @@ end
 -- God's Guard (Lv 450) 607k/con con Shanda (Lv 475) chi 555k/con; Snow Trooper (1000) 2.81M/con
 -- con Winter Warrior (1050) 2.67M/con.
 Quest.places = { bones = { level = 1975, quest = "Haunted" }, cake = { level = 2200, quest = "CakeQuest" } }
+-- Farm nguyen lieu (chi Sea 3). Ten nguyen lieu co trong dump, con quai nao roi ra la hieu biet chung, CHUA XAC MINH.
+-- need = du so nay thi sang mon ke; het danh sach thi ve farm Exp. nil = farm mai.
+Quest.mats = {
+    god = { { "Dragon Scale", 10, { "Dragon Crew Warrior", "Dragon Crew Archer" }, 1575 },      -- cong thuc Godhuman:
+        { "Fish Tail", 20, { "Fishman Raider", "Fishman Captain" }, 1775 } },                   -- LocalizationData dialogue
+    cocoa = { { "Conjured Cocoa", nil, { "Cocoa Warrior", "Chocolate Bar Battler" }, 2300 } },
+    scrap = { { "Scrap Metal", nil, { "Jungle Pirate" }, 1900 } },
+    tusk = { { "Mini Tusk", nil, { "Mythological Pirate" }, 1850 } },
+    wisp = { { "Demonic Wisp", nil, { "Demonic Soul" }, 2025 } },
+}
+
+function Quest.wanted()
+    if R.sea() ~= 3 then return nil end
+    for _, m in ipairs(Quest.mats[Cfg.farmPlace] or {}) do
+        if U.level() >= m[4] and (not m[2] or ((Item.had or {})[m[1]] or 0) < m[2]) then
+            local set = {}
+            for _, mob in ipairs(m[3]) do set[mob] = true end
+            return set
+        end
+    end
+    return nil
+end
+
 function Quest.pick()
     if type(Quests) ~= "table" then return nil end
     local lvl, now, live = U.level(), os.clock(), Quest.census()
     local list, best, cur = {}, nil, nil
     local place = Quest.places[Cfg.farmPlace]
+    local want = Quest.wanted()
     local only = place and lvl >= place.level and R.sea() == 3 and place.quest or nil
     for _, e in ipairs(Quest.npcs()) do
         local arr = Quests[e.InternalQuestName]
         local sub = e.InternalQuestName:sub(1, 9) == "Submerged"
         local _, dist = Nav.route(e.Position)
         -- dist vo cung: o the gioi khac ma cong dang dong. Bo qua chu khong chan quest do.
-        if type(arr) == "table" and dist < math.huge and not (sub and Cfg.skipSubmerged)
+        if type(arr) == "table" and dist < math.huge and not (sub and (Cfg.skipSubmerged or Nav.world(e.Position) ~= "Submerged"))
             and (not only or e.InternalQuestName:sub(1, #only) == only) then
             for idx, q in ipairs(arr) do
                 local mob, count = next(q.Task or {})
                 local key = e.InternalQuestName .. "#" .. idx
-                local ok = mob ~= nil and type(q.LevelReq) == "number" and q.LevelReq <= lvl
+                local ok = mob ~= nil and (not want or want[mob]) and type(q.LevelReq) == "number" and q.LevelReq <= lvl
                     and (Quest.blocked[key] or 0) < now
                 local isBoss = count == 1
                 if ok and isBoss then ok = not Cfg.skipBossQuest and Boss.find(mob) ~= nil end
@@ -875,6 +899,7 @@ end
 -- Ba "the gioi" tach roi nhau, chi qua lai duoc bang cong. Moc X > 59100 va Z > 30000 la cua
 -- chinh client goc (AnimateEntrance.lua:979 va :894).
 function Nav.world(p)
+    if p.Y < -500 and R.sea() == 3 then return "Submerged" end      -- moc -500 cua client goc (UnderwaterMuffle.lua:43)
     if math.abs(p.X) > 50000 then return "duoi bien" end
     if math.abs(p.Z) > 25000 then return "trong tau ma" end
     return "chinh"
@@ -941,7 +966,7 @@ function Nav.portals()
     local map = workspace:FindFirstChild("Map")
     local function add(name, from, to, opt)
         opt = opt or {}
-        table.insert(out, { name = name, from = from, to = to, level = opt.level, swan = opt.swan, out = opt.out })
+        table.insert(out, { name = name, from = from, to = to, level = opt.level, swan = opt.swan, out = opt.out, ride = opt.ride })
     end
     -- Toa do game chup san luc vao server, dung khi map khong co cong (TeleportQuests.lua:13-23).
     local pair = type(R.TeleportQuests) == "table" and R.TeleportQuests[1] or nil
@@ -995,6 +1020,18 @@ function Nav.portals()
         add("phong Don Swan", fe.Position, fx.CFrame * off, { swan = true })
         add("roi phong Don Swan", fx.Position, fe.CFrame * off, { swan = true, out = true })
     end
+
+    -- Sea 3: tau ngam Submerged, chi tinh khi du level quest o do.
+    if R.sea() == 3 and not Cfg.skipSubmerged and U.level() >= 2600 then
+        local top, low = Nav.seat("Submarine Worker"), Nav.seat("Submarine Worker2")
+        for _, e in ipairs(low and {} or Quest.npcs()) do
+            if Nav.world(e.Position) == "Submerged" then low = e.Position end
+        end
+        if top and low and Nav.world(top) == "chinh" and Nav.world(low) == "Submerged" then
+            add("tau ngam Submerged", top, low, { ride = Nav.dive })
+            add("tau ngam ve Tiki", low, top, { ride = Nav.rise, out = true })
+        end
+    end
     return out
 end
 
@@ -1023,9 +1060,71 @@ function Nav.route(pos)
     return best, bestCost
 end
 
+-- Tau ngam toi Submerged Island (Sea 3, Lv 2600). TikiSubmarineController.lua: hoi AskKilledTikiBoss, client TU nap map
+-- (SubmergedIslandController:LoadMap) roi moi xin di. Nap chua xong ma da di la roi vao cho khong co dat.
+function Nav.dive()
+    local ev = R.net("RF/SubmarineWorkerSpeak")
+    local r = R.invoke(ev, 10, "AskKilledTikiBoss")
+    if r ~= true then return "server chua cho (" .. tostring(r) .. "): phai ha Tyrant of the Skies o Tiki truoc", 1800 end
+    local c = U.apart(R.req, "Controllers", "MapServices", "SubmergedIslandController")
+    if type(c) ~= "table" then return "khong doc duoc SubmergedIslandController", 1800 end
+    U.apart(function()
+        c:LockState()
+        c:LoadMap()
+    end)
+    local t0 = os.clock()
+    while alive() and not c.IsMapLoaded and os.clock() - t0 < 20 do task.wait(0.2) end
+    task.delay(12, function() c:UnlockState() end)
+    if not c.IsMapLoaded then return "map Submerged khong nap xong, khong dam di", 900 end
+    R.invoke(ev, 20, "TravelToSubmergedIsland")
+end
+
+-- Ve: chon Tiki Outpost, khong co thi noi re nhat (SubmarineTransportationController.lua). -1 = dang danh nhau.
+function Nav.rise()
+    local ev = R.net("RF/SubmarineTransportation")
+    local list, pick = R.invoke(ev, 10, "GetAvailableLocations"), nil
+    for _, x in pairs(type(list) == "table" and list or {}) do
+        if type(x) == "table" and x.Name and (not pick or x.Name == "Tiki Outpost"
+            or (pick.Name ~= "Tiki Outpost" and (x.TransportationPrice or 0) < (pick.TransportationPrice or 0))) then pick = x end
+    end
+    local r = pick and R.invoke(ev, 20, "InitiateTeleport", pick.Name)
+    if type(r) ~= "table" then R.invoke(ev, 10, "LeaveAbnormally") end
+    return pick and pick.Name
+end
+
+function Nav.seat(name)
+    if not Npc.seen[name] and os.clock() > (Nav.seatAt or 0) then
+        Nav.seatAt = os.clock() + 10
+        Npc.scan()
+    end
+    local e = (Npc.seen[name] or {})[1]
+    return e and e.pos
+end
+
+function Nav.board(p, keep)
+    S.phase, S.status = "bay", "di " .. p.name
+    if not Nav.fly(p.from + Vector3.new(0, 3, 0), keep, 5) then
+        if keep() then Nav.badPortal[p.name] = os.clock() + 180 end
+        return false
+    end
+    U.leaveCombat(20, 0)
+    if not keep() then return false end
+    Nav.stop()
+    local why, rest = p.ride()
+    local t0 = os.clock()
+    while alive() and os.clock() - t0 < 12 and (not U.pos() or Nav.world(U.pos()) ~= Nav.world(p.to)) and not rest do task.wait(0.2) end
+    local ok = U.pos() ~= nil and Nav.world(U.pos()) == Nav.world(p.to)
+    log(p.name, "->", ok and "toi noi" or "khong di duoc", why)
+    local n = ok and 0 or (Nav.fails[p.name] or 0) + 1
+    Nav.fails[p.name] = n
+    if not ok then Nav.badPortal[p.name] = os.clock() + (p.out and math.min(60, 10 * n) or rest or 600) end
+    return ok
+end
+
 -- Bay vao cong va de script cua game tu dich chuyen. Game khong phan ung thi goi dung lenh ma
 -- client goc goi (AnimateEntrance.lua:55-73). Tra ve true khi da qua toi ben kia.
 function Nav.cross(p, keep)
+    if p.ride then return Nav.board(p, keep) end
     S.phase, S.status = "bay", "di cong: " .. p.name
     local swirl, gave = false, "chua hoi"
     local function arrived()
@@ -1525,6 +1624,14 @@ function Fight.weapon()
     local ch, hum = LP.Character, U.humanoid()
     if not ch or not hum then return nil end
     local cur, tools = ch:FindFirstChildOfClass("Tool"), U.tools()
+    local forced = Fight.force and Item.tool(Fight.force)          -- vai boss doi dung dung thanh kiem
+    if forced then
+        if cur ~= forced then
+            pcall(function() hum:EquipTool(forced) end)
+            Fight.readyAt = os.clock() + 0.4
+        end
+        return forced
+    end
     for _, kind in ipairs({ Cfg.weaponType, "Melee" }) do      -- khong co loai da chon thi dung tam Melee
         if cur and cur.ToolTip == kind then return cur end
         for _, t in ipairs(tools) do
@@ -2156,6 +2263,14 @@ HUB.styleAt = HUB.styleAt or {}        -- vo -> luc duoc thu mua lai
 -- Water Kung-fu: thay o Underwater City va o Lv 296 thi khong chiu day (log 27/12/2026 22:37:42), nen doi toi
 -- Lv 375, luc hub von di xuong do lam FishmanQuest.
 Shop.styles = {
+    -- Vo doi mastery hoac nguyen lieu: hoi NPC truoc (tham so true). 3 hoac mot cau chu = chua duoc (DialoguesList.lua:2598-2937,
+    -- NPCs_TalonTeacher.lua). Tat ca can them 5.000 Fragment.
+    { key = "dragontalon", name = "Dragon Talon", cost = 3000000, frag = 5000, npc = "Uzoth", cmd = "BuyDragonTalon", ask = true, level = 1500 },
+    { key = "godhuman", name = "Godhuman", cost = 5000000, frag = 5000, npc = "Ancient Monk", cmd = "BuyGodhuman", ask = true, level = 1500 },
+    { key = "sharkmankarate", name = "Sharkman Karate", cost = 2500000, frag = 5000, npc = "Sharkman Teacher", cmd = "BuySharkmanKarate", ask = true, level = 700 },
+    { key = "electricclaw", name = "Electric Claw", cost = 3000000, frag = 5000, npc = "Previous Hero", cmd = "BuyElectricClaw", ask = true, level = 1500 },
+    { key = "deathstep", name = "Death Step", cost = 2500000, frag = 5000, npc = "Phoeyu, the Reformed", cmd = "BuyDeathStep", ask = true, level = 700 },
+    { key = "superhuman", name = "Superhuman", cost = 3000000, npc = "Martial Arts Master", cmd = "BuySuperhuman", ask = true, level = 700 },
     { key = "fishmankarate", name = "Water Kung-fu", cost = 750000, npc = "Water Kung-fu Teacher",
         cmd = "BuyFishmanKarate", check = "CheckFishmanKarate", level = 375 },
     { key = "blackleg", name = "Dark Step", cost = 150000, npc = "Dark Step Teacher", cmd = "BuyBlackLeg" },
@@ -2172,12 +2287,30 @@ function Shop.nextStyle()
     if not cur or HUB.ownStyle or Cfg.weaponType ~= "Melee" then return nil end
     for _, s in ipairs(Shop.styles) do
         local power = Fight.power(s.key)
-        if power and power >= cur * Cfg.styleGain and beli >= s.cost and U.level() >= (s.level or 1)
+        if power and power >= cur * Cfg.styleGain and beli >= s.cost
+            and (U.data("Fragments") or 0) >= (s.frag or 0) and U.level() >= (s.level or 1)
             and os.clock() > (HUB.styleAt[s.key] or 0) and Npc.find(s.npc, true) then
             return s, cur, power
         end
     end
     return nil
+end
+
+-- Hoi thay truoc khi mua. Previous Hero (4): bat dau roi phai toi Mansion trong 30 giay, xong quay lai.
+function Shop.ready(s)
+    if not s.ask then return true end
+    local r = R.commF(s.cmd, true)
+    if r == 4 and s.key == "electricclaw" and Map.find("Mansion") then
+        R.commF(s.cmd, "Start")
+        Nav.go(Map.find("Mansion") + Vector3.new(0, 5, 0), nil, 10)
+        task.wait(1)
+        if Npc.go(s.npc) then r = R.commF(s.cmd, true) end
+    end
+    if type(r) == "string" or r == 3 or r == 4 then
+        log(s.npc, "chua day " .. s.name .. ":", r)
+        return false
+    end
+    return true
 end
 
 -- Viec phai bay di lam, chi goi giua hai quest. true = vua di lam xong mot viec.
@@ -2207,7 +2340,7 @@ function Shop.errand()
             HUB.styleAt[s.key] = now + 7200               -- hoi roi ma khong duoc thi lau moi hoi lai
             -- Client goc cung hoi CheckFishmanKarate truoc (DialoguesList.lua:2434).
             local r = "NPC chua chiu day"
-            if not s.check or R.commF(s.check) then r = R.commF(s.cmd) end
+            if (not s.check or R.commF(s.check)) and Shop.ready(s) then r = R.commF(s.cmd) end
             log(string.format("mua vo %s -> %s | sat thuong goc moi don %.1f -> %.1f", s.name, tostring(r), old, new))
             if r == 1 then Quest.timing = {} end          -- so giay da do la cua vo cu
         end
@@ -2721,10 +2854,11 @@ function Elite.step(a)
     if not a and (now < Elite.nextAsk or (not name and now < Elite.blindAt)) then return false end
     if not a then
         Elite.nextAsk, Elite.blindAt = now + 300, now + 1200
-        if not Npc.find("Elite Hunter") then return false end
+        if not Npc.find("Elite Hunter", true) then return false end
         S.step = "nhan nhiem vu Elite Hunter"
         if not Npc.go("Elite Hunter") then return true end
         log("Elite Hunter -> " .. tostring(R.commF("EliteHunter")) .. " | dang song: " .. tostring(name))
+        Elite.count = tonumber(R.commF("EliteHunter", "Progress")) or Elite.count
         Elite.asked = os.clock()
         local t0 = os.clock()
         while U.running() and not Quest.active() and os.clock() - t0 < 2 do task.wait(0.1) end
@@ -3193,6 +3327,362 @@ function Item.race()
     return nil, 240
 end
 
+------------------------------ DO HIEM SEA 3 ------------------------
+function Item.owns(name)
+    return Item.tool(name) ~= nil or (Item.had or {})[name] ~= nil
+end
+
+-- Lay kiem tu kho ra tay (Inventory_RemoteUtil.lua:562).
+function Item.wear(name)
+    if not Item.tool(name) then
+        R.commF("LoadItem", name)
+        Item.wait(name, 4)
+    end
+    return U.hold(Item.tool(name))
+end
+
+-- Bam cac ProximityPrompt / ClickDetector con mo quanh day.
+function Item.press(root)
+    for _, d in ipairs(root and root:GetDescendants() or {}) do
+        if d:IsA("ProximityPrompt") and d.Enabled then pcall(fireproximityprompt, d) end
+        if d:IsA("ClickDetector") then pcall(fireclickdetector, d) end
+    end
+end
+
+-- Yama: ha du Elite roi rut kiem o Hydra. So Elite do NPC tra ve (DialoguesList.lua:5085).
+-- CHUA XAC MINH: can 30 con, va thanh kiem ten "SealedKatana".
+function Item.yama()
+    if R.sea() ~= 3 then return nil, 300 end
+    if not Item.had then return nil, 15 end
+    if Item.owns("Yama") or Item.owns("Cursed Dual Katana") then return "xong" end
+    if (Elite.count or 0) < 30 then return nil, 120 end
+    local at = Map.find("Hydra")
+    if not at then return nil, 1800 end
+    S.phase, S.status = "bay", "toi cho rut kiem Yama"
+    Nav.go(at + Vector3.new(0, 60, 0), nil, 20)
+    task.wait(2)
+    local map = workspace:FindFirstChild("Map")
+    local k = map and map:FindFirstChild("SealedKatana", true)
+    if not k or not U.posOf(k) then
+        log("lay do: khong thay SealedKatana o Hydra")
+        return nil, 1800
+    end
+    Nav.go(U.posOf(k) + Vector3.new(0, 4, 0), nil, 3)
+    for _ = 1, 10 do
+        Item.press(k)
+        if Item.wait("Yama", 0.5) then return "rut Yama" end
+    end
+    return nil, 1800
+end
+
+-- Kiem doi Cursed Dual Katana (CDKPuzzle.lua, DialoguesList_Library.lua:222-306). Moi cuon giay ba thu thach. So server
+-- tra ve: 0-2 = san sang thu thach ke, 3 = doc cuon giay lan cuoi, 4 = xong, -1 = chua du mastery, -2 = dang ban cuon kia,
+-- -3 / -4 / -5 = dang lam thu thach 1 / 2 / 3.
+Item.trial = {}
+
+-- Pain and Suffering: cam Yama dung cho quai danh. CHUA XAC MINH: loai quai nao tinh, hub dung Mythological Pirate.
+Item.trial["Evil1"] = function()
+    if not Item.wear("Yama") then return nil, 600 end
+    local m = Farm.mobs("Mythological Pirate")[1]
+    local at = m and U.posOf(m) or Farm.marker(function(n) return U.sameMob(n, "Mythological Pirate") end)
+    if not at then return nil, 300 end
+    Nav.go(at + Vector3.new(0, 6, 0), nil, 6)
+    m = Farm.mobs("Mythological Pirate", 300)[1]
+    local t0 = os.clock()
+    while U.running() and m and U.mobAlive(m) and U.pos() and U.posOf(m) and os.clock() - t0 < 45 do
+        S.status, S.goodAt = "cam Yama dung cho quai danh", os.clock()
+        Nav.hold(U.posOf(m) + Vector3.new(0, 0, 2))
+        task.wait(0.2)
+    end
+    return "chiu don"
+end
+
+-- Haze of Misery: game cho san ten quai, so con va cho dung trong LocalPlayer.QuestHaze (CDKPuzzle.lua, ChildAdded).
+Item.trial["Evil2"] = function()
+    local best, bestD = nil, math.huge
+    local me, box = U.pos(), LP:FindFirstChild("QuestHaze")
+    for _, v in ipairs(me and box and box:GetChildren() or {}) do
+        local p = v.Value ~= 0 and v:GetAttribute("Position")
+        if typeof(p) == "Vector3" and Nav.world(p) == Nav.world(me) and (p - me).Magnitude < bestD then
+            best, bestD = v, (p - me).Magnitude
+        end
+    end
+    if not best then return nil, 120 end
+    Item.wear("Yama")
+    S.phase, S.status = "bay", "diet " .. best.Name .. " (Haze)"
+    Nav.go(best:GetAttribute("Position") + Vector3.new(0, 20, 0), nil, 15)
+    task.wait(1)
+    local left = best.Value
+    for _ = 1, 8 do
+        local m = Farm.mobs(best.Name, 600)[1]
+        if not m or not U.running() or best.Value == 0 then break end
+        Fight.kill(m, 60)
+        S.target = nil
+        task.wait(0.5)
+    end
+    return best.Value ~= left and best.Name .. " con " .. best.Value or nil, 60
+end
+
+-- Vao dia nguc / thien duong: diet linh gac, thap duoc, roi cham vao Exit khi no sang mau ActiveColor.
+function Item.dimension(name)
+    local d = U.path(workspace, "Map", name)
+    local at, t0 = d and U.posOf(d), os.clock()
+    if not at then return nil end
+    -- Cho vua hien ra ma nguoi chua duoc dua vao: cho, dung goi tiep (thu 4 lan trong mot giay la bi tinh la ket).
+    while U.running() and os.clock() - t0 < 10 and (not U.pos() or (at - U.pos()).Magnitude > 3000) do
+        Nav.stop()
+        task.wait(0.3)
+    end
+    if not U.pos() or (at - U.pos()).Magnitude > 3000 then return nil end
+    for _, p in ipairs(d:GetDescendants()) do
+        if p:IsA("ProximityPrompt") and p.Enabled and U.posOf(p.Parent) then
+            Nav.go(U.posOf(p.Parent) + Vector3.new(0, 4, 0), nil, 3)
+            for _ = 1, 6 do
+                local m = Farm.mobs(nil, 120)[1]
+                if not m or not U.running() then break end
+                Fight.kill(m, 90)
+                S.target = nil
+            end
+            Nav.go(U.posOf(p.Parent) + Vector3.new(0, 4, 0), nil, 3)
+            pcall(fireproximityprompt, p)
+            task.wait(1)
+            return "thap duoc trong " .. name
+        end
+    end
+    local exit = d:FindFirstChild("Exit", true)
+    if exit and exit.Color == exit:GetAttribute("ActiveColor") then
+        Item.touch(exit, "cua ra " .. name)
+        task.wait(3)
+        return "ra khoi " .. name
+    end
+    -- Ca bay trong mot luot: moi con mot luot thi tu con thu tu la bi tinh la ket.
+    local killed = 0
+    while U.running() and killed < 12 do
+        local m = Farm.mobs(nil, 500)[1]
+        if not m then break end
+        Fight.kill(m, 90)
+        S.target = nil
+        killed = killed + 1
+    end
+    if killed > 0 then return "diet linh gac " .. name end
+    return nil
+end
+
+-- Fear the Reaper: de Soul Reaper ha minh thi vao dia nguc. CHUA XAC MINH cach vao.
+Item.trial["Evil3"] = function()
+    local step = Item.dimension("HellDimension")
+    if step then return step end
+    local m, spot = Boss.find("Soul Reaper")
+    if not m and not spot then return Item.reaper(true) end
+    if not Item.wear("Yama") then return nil, 600 end
+    Nav.go((m and U.posOf(m) or spot) + Vector3.new(0, 6, 0), nil, 6)
+    m = Boss.find("Soul Reaper")
+    local t0 = os.clock()
+    while U.running() and m and U.mobAlive(m) and U.posOf(m) and not U.path(workspace, "Map", "HellDimension") and os.clock() - t0 < 60 do
+        S.status, S.goodAt = "dung cho Soul Reaper danh", os.clock()
+        Nav.hold(U.posOf(m) + Vector3.new(0, 0, 3))
+        task.wait(0.2)
+    end
+    return "gap Soul Reaper"
+end
+
+-- Dock Legend: chao cac Boat Dealer (DialoguesList_Library.lua:984-1041). Tham so la chinh NPC do.
+Item.docks = {}
+Item.trial["Good1"] = function()
+    Npc.scan()
+    for name, list in pairs(Npc.seen) do
+        for i, e in ipairs(name:match("Boat Dealer$") and list or {}) do
+            local key, via = name .. i, Nav.route(e.pos)
+            if not via and (Item.docks[key] or 0) < os.clock() then
+                Item.docks[key] = os.clock() + 1200
+                S.phase, S.status = "bay", "chao " .. name
+                Nav.go(e.pos + Vector3.new(0, 3, 0))
+                task.wait(1)
+                local best, bestD = nil, 40
+                for _, m in ipairs(U.path(workspace, "NPCs") and workspace.NPCs:GetChildren() or {}) do
+                    local p = m.Name:match("Boat Dealer$") and U.posOf(m)
+                    if p and U.pos() and (p - U.pos()).Magnitude < bestD then best, bestD = m, (p - U.pos()).Magnitude end
+                end
+                if best and R.commF("CDKQuest", "BoatQuest", best, "Check") then
+                    R.commF("CDKQuest", "BoatQuest", best)
+                    return "chao " .. key
+                end
+                return "ghe " .. key
+            end
+        end
+    end
+    return nil, 300
+end
+
+-- Sense of Duty: danh lui dot cuop bien o Castle on the Sea. Khong co dot nao thi lat nua quay lai.
+Item.trial["Good2"] = function()
+    local at = Map.find("Castle")
+    if not at then return nil, 900 end
+    S.phase, S.status = "bay", "xem cuop bien o Castle on the Sea"
+    Nav.go(at + Vector3.new(0, 60, 0), nil, 30)
+    task.wait(2)
+    Item.wear("Tushita")
+    local n = 0
+    while U.running() and n < 40 do
+        local m = Farm.mobs(nil, 900)[1]
+        if not m then break end
+        Fight.kill(m, 90)
+        S.target, n = nil, n + 1
+    end
+    return n > 0 and "danh cuop bien " .. n or nil, 300
+end
+
+-- Soulless: ha Cake Queen thi vao thien duong.
+Item.trial["Good3"] = function()
+    local step = Item.dimension("HeavenlyDimension")
+    if step then return step end
+    if not Item.wear("Tushita") then return nil, 600 end
+    Fight.force = "Tushita"
+    local res, wait = Item.boss("Cake Queen")
+    Fight.force = nil
+    task.wait(3)
+    return res, wait
+end
+
+function Item.cdk()
+    if R.sea() ~= 3 or U.level() < 2000 then return nil, 300 end
+    if not Item.had then return nil, 15 end
+    if Item.owns("Cursed Dual Katana") then return "xong" end
+    if not Item.owns("Yama") or not Item.owns("Tushita") then return nil, 300 end
+    local p = R.commF("CDKQuest", "Progress")
+    if type(p) ~= "table" or type(p.Good) ~= "number" or type(p.Evil) ~= "number" then return nil, 900 end
+    if p.Finished then return "xong" end
+    for _, side in ipairs({ "Evil", "Good" }) do
+        if p[side] < -2 and Item.trial[side .. -(p[side] + 2)] then return Item.trial[side .. -(p[side] + 2)]() end
+    end
+    if not p.Opened and not Item.crypt then
+        if not Item.npc("Crypt Master", "Floating Turtle") then return nil, 1800 end
+        local r = R.commF("CDKQuest", "OpenDoor")
+        log("Crypt Master ->", r)
+        if r == "can" then R.commF("CDKQuest", "OpenDoor", true) end
+        if r ~= "can" and r ~= "opened" then return nil, 3600 end
+        Item.crypt = true
+        return "mo ham"
+    end
+    local final = p.Good >= 4 and p.Evil >= 4
+    if final then
+        if not Boss.find("Cursed Skeleton Boss") then
+            local stand = Item.part("Floating Turtle", "Turtle", "Cursed", "Pedestal3")
+            if not stand then return nil, 900 end
+            Item.touch(stand, "be da giua ham")
+            log("ghep ngoc ->", R.commF("CDKQuest", "StartTrial", "Boss"))
+            task.wait(8)                                     -- cua boss mo mat gan 5 giay (CDKPuzzle.lua)
+            local gate = Item.part("Floating Turtle", "Turtle", "Cursed", "EntranceTouch")
+            if not gate then return nil, 900 end
+            Item.touch(gate, "cua phong boss")
+            task.wait(3)
+            if not Boss.find("Cursed Skeleton Boss") then R.commF("CDKQuest", "SpawnBoss") end
+            task.wait(2)
+        end
+        Fight.force = Item.wear("Tushita") and "Tushita" or nil
+        local res, wait = Item.boss("Cursed Skeleton Boss")
+        Fight.force = nil
+        return res, wait
+    end
+    for _, s in ipairs({ { "Evil", "Pedestal2", "Yama" }, { "Good", "Pedestal1", "Tushita" } }) do
+        if p[s[1]] >= 0 and p[s[1]] < 4 then
+            local stand = Item.part("Floating Turtle", "Turtle", "Cursed", s[2])
+            if not stand then return nil, 900 end
+            Item.touch(stand, "cuon giay " .. s[3])
+            Item.wear(s[3])
+            local now = R.commF("CDKQuest", "Progress", s[1])
+            local v = type(now) == "table" and now[s[1]]
+            if type(v) == "number" and v >= 0 and v < 3 then
+                log("thu thach", s[3], v + 1, "->", R.commF("CDKQuest", "StartTrial", s[1]))
+            end
+            return "cuon giay " .. s[3] .. " " .. tostring(v)
+        end
+    end
+    log("kiem doi: cuon giay chua doc duoc (Good " .. p.Good .. ", Evil " .. p.Evil .. "), thuong la thieu mastery Yama / Tushita")
+    return nil, 3600
+end
+
+-- Hallow Essence: dat len ban te o Haunted Castle thi Soul Reaper hien ra. CHUA XAC MINH: ten Summoner.Detection.
+function Item.reaper(only)
+    if R.sea() ~= 3 or U.level() < 2100 or not Item.tool("Hallow Essence") then return nil, 60 end
+    local d = Item.part("Haunted Castle", "Haunted Castle", "Summoner", "Detection")
+    if not d then return nil, 1800 end
+    U.hold(Item.tool("Hallow Essence"))
+    Item.touch(d, "ban te Soul Reaper")
+    task.wait(3)
+    if only then return "goi Soul Reaper" end
+    return Item.boss("Soul Reaper")
+end
+
+-- Skull Guitar (HauntedPuzzle.lua, DialoguesList.lua:4589-4665). Client goc giai xong moi cau do thi goi lenh khong kem dap an.
+function Item.guitar()
+    if R.sea() ~= 3 or U.level() < 2300 then return nil, 300 end
+    if not Item.had then return nil, 15 end
+    if Item.owns("Skull Guitar") or Item.owns("Soul Guitar") then return "xong" end
+    local p = R.commF("GuitarPuzzleProgress", "Check")
+    if not p then
+        local hour = game:GetService("Lighting").ClockTime
+        if hour > 5 and hour < 18 then return nil, 60 end    -- bia mo chi dap loi ban dem, dung dem trang tron
+        if not Item.npc("Gravestone", "Haunted Castle") then return nil, 1800 end
+        local r = R.commF("gravestoneEvent", 2)
+        log("bia mo ->", r)
+        if r ~= true then return nil, 900 end
+        R.commF("gravestoneEvent", 2, true)
+        return "cau nguyen o bia mo"
+    end
+    if type(p) ~= "table" then return nil, 900 end
+    if not p.Swamp then
+        -- CHUA XAC MINH: phai diet ca bay Living Zombie o dam lay gan nhu cung luc.
+        local at = Farm.marker(function(n) return U.sameMob(n, "Living Zombie") end)
+        local m = Farm.mobs("Living Zombie")[1]
+        at = m and U.posOf(m) or at
+        if not at then return nil, 300 end
+        Nav.go(at + Vector3.new(0, 15, 0), nil, 15)
+        for _ = 1, 8 do
+            m = Farm.mobs("Living Zombie", 300)[1]
+            if not m or not U.running() then break end
+            Fight.kill(m, 60, nil, "Living Zombie")
+        end
+        Herd.free()
+        S.target = nil
+        return "diet zombie dam lay"
+    end
+    local todo = { { "Gravestones", "Placard1" }, { "Ghost" }, { "Trophies", "Tablet" }, { "Pipes", "Lab Puzzle" } }
+    for _, t in ipairs(todo) do
+        if not p[t[1]] then
+            if t[2] then
+                local x = Item.part("Haunted Castle", "Haunted Castle", t[2])
+                if not x then return nil, 900 end
+                -- Tablet bi script cua game giau xuong duoi dat khi chua toi luot, nen lay vi tri luc nay.
+                Item.touch(x, "cau do " .. t[1])
+            elseif not Item.npc("Ghost", "Haunted Castle") then
+                return nil, 900
+            end
+            log("cau do", t[1], "->", R.commF("GuitarPuzzleProgress", t[1]))
+            return "cau do " .. t[1]
+        end
+    end
+    local h = Item.had
+    if (h["Bones"] or 0) < 500 or (h["Ectoplasm"] or 0) < 250 or (h["Dark Fragment"] or 0) < 1 or (U.data("Fragments") or 0) < 5000 then
+        log(string.format("Skull Guitar thieu do: xuong %d/500, Ectoplasm %d/250, Dark Fragment %d/1", h["Bones"] or 0,
+            h["Ectoplasm"] or 0, h["Dark Fragment"] or 0))
+        return nil, 1800
+    end
+    if not Item.npc("Skeleton Machine", "Haunted Castle") then return nil, 900 end
+    local why = R.commF("soulGuitarBuy", true)
+    log("Skull Guitar ->", why or R.commF("soulGuitarBuy"))
+    return "che Skull Guitar"
+end
+
+-- God's Chalice + 10 Conjured Cocoa -> Sweet Chalice, de goi Dough King (DialoguesList.lua:4513-4540). Chi khi farm Dao banh.
+function Item.chalice()
+    if R.sea() ~= 3 or Cfg.farmPlace ~= "cake" or not Item.tool("God's Chalice") then return nil, 60 end
+    if ((Item.had or {})["Conjured Cocoa"] or 0) < 10 then return nil, 300 end
+    if not Item.npc("Sweet Crafter", "Cake") then return nil, 1800 end
+    log("Sweet Crafter ->", R.commF("SweetChaliceNpc"))
+    return "doi Sweet Chalice"
+end
+
 -- Mua mot lan bang Beli. Chi mua khi co gap doi gia, va chi hoi NPC dang thay duoc. Ma tra ve: 1 = duoc, 2 = da co.
 Item.wants = {
     { "Geppo", 10000, "Ability Teacher", function() return R.commF("BuyHaki", "Geppo") end },
@@ -3238,13 +3728,15 @@ function Item.shop()
 end
 
 Item.jobs = { { "Saber", Item.saber }, { "chia khoa", Item.keys }, { "duoc Tushita", Item.torches },
-    { "Citizen", Item.citizen }, { "toc V2", Item.race } }
+    { "Citizen", Item.citizen }, { "toc V2", Item.race }, { "Yama", Item.yama }, { "kiem doi", Item.cdk },
+    { "Soul Reaper", Item.reaper }, { "Skull Guitar", Item.guitar }, { "Sweet Chalice", Item.chalice } }
 
 function Item.step()
     for _, j in ipairs(Item.jobs) do
         local name = j[1]
         if on("items") and not Item.done[name] and os.clock() >= (Item.next[name] or 0) then
             local ok, step, wait = pcall(j[2])
+            Fight.force = nil
             if not ok then
                 log("lay do " .. name .. " bi loi, 30 phut sau thu lai: " .. tostring(step))
                 Item.next[name] = os.clock() + 1800
@@ -3398,6 +3890,8 @@ function Boss.names()
     if R.sea() == 3 then
         for _, n in ipairs(Elite.names) do add(n, 1500) end
         for _, n in ipairs(Cake.names) do add(n, 2200) end
+        add("Soul Reaper", 2100)
+        add("Tyrant of the Skies", 2550)      -- ha con nay thi tau ngam Submerged moi cho di
         add("Longma", 2000)          -- giu kiem Tushita, sau canh cua 5 cot duoc
     end
     table.sort(out)
@@ -4112,7 +4606,9 @@ section("Tong quan", function()
     toggle(g, "BFKaitun", "BẬT FARM", "kaitun",
         "Chỉ cần nút này. Hub nhận nhiệm vụ theo level, gom quái rồi đánh, cộng điểm, bật Haki, mua võ, nhập code tăng EXP và săn Elite ở Sea 3.")
     dropdown(g, "BFPlace", "Farm ở đâu", "farmPlace", { { "Tự chọn (EXP nhanh nhất)", "auto" }, { "Lâu đài ma (lấy xương)", "bones" },
-        { "Đảo bánh (gọi Cake Prince)", "cake" }, { "Nhặt rương (kiếm Beli)", "chest" } },
+        { "Đảo bánh (gọi Cake Prince)", "cake" }, { "Nhặt rương (kiếm Beli)", "chest" },
+        { "Nguyên liệu Godhuman (Sea 3)", "god" }, { "Conjured Cocoa (Sea 3)", "cocoa" }, { "Scrap Metal (Sea 3)", "scrap" },
+        { "Mini Tusk (Sea 3)", "tusk" }, { "Demonic Wisp (Sea 3)", "wisp" } },
         "Lâu đài ma cần Sea 3 và level 1975, Đảo bánh cần Sea 3 và level 2200. Chưa đủ thì hub vẫn farm chỗ tốt nhất.")
     label(g, "herd")
 
@@ -4140,12 +4636,12 @@ section("Farm", function()
     local g = tabs.farm:AddLeftGroupbox("Việc hub tự làm", "list-checks")
     for _, r in ipairs({
         { "farm", "Farm nhiệm vụ theo level" }, { "elite", "Săn Elite ở Sea 3" }, { "codes", "Nhập code 2x EXP" },
-        { "stats", "Cộng điểm" }, { "buyBuso", "Mua Buso (25.000)" }, { "buyStyle", "Mua võ mạnh hơn (150.000 rồi 750.000)" },
+        { "stats", "Cộng điểm" }, { "buyBuso", "Mua Buso (25.000)" }, { "buyStyle", "Mua võ mạnh hơn", "Dark Step 150.000, Water Kung-fu 750.000. Võ nâng cấp như Dragon Talon, Godhuman tốn 2,5 đến 5 triệu và 5.000 Fragment, chỉ mua khi thầy chịu dạy." },
         { "buso", "Bật Buso" }, { "team", "Chọn phe khi vào server" }, { "antiAfk", "Chống AFK" },
         { "fruit", "Nhặt trái rơi rồi cất vào kho" }, { "ken", "Bật Instinct để né đòn", "Cần học Instinct trước, mua ở tab Misc." },
         { "bonesTrade", "Đổi xương lấy món ngẫu nhiên", "Chỉ chạy khi chọn farm ở Lâu đài ma." },
         { "bosses", "Săn mọi boss đang sống", "Boss rớt kiếm và phụ kiện. Chỉ đánh boss thấp hơn bạn ít nhất 50 level, xen giữa hai nhiệm vụ." },
-        { "items", "Tự làm nhiệm vụ lấy đồ", "Kiếm Saber, chìa khóa Rengoku, đuốc Tushita, kho báu Citizen, tộc V2 (500.000 Beli)." },
+        { "items", "Tự làm nhiệm vụ lấy đồ", "Kiếm Saber, chìa khóa Rengoku, đuốc Tushita, kho báu Citizen, tộc V2 (500.000 Beli), Yama, kiếm đôi Cursed Dual Katana, Skull Guitar. Kiếm đôi có bước phải đứng cho quái đánh nên nhân vật có thể chết." },
         { "shop", "Tự mua đồ hiếm", "Geppo, Soru, Black Cape, Tomoe Ring, Instinct, kiếm huyền thoại, màu Haki. Chỉ mua khi có gấp đôi giá." },
         { "rejoin", "Rớt mạng thì tự vào lại", "Bị game đuổi hoặc bị cấm thì không vào lại." },
         { "unlock", "Làm nhiệm vụ mở sea", "Chỉ chạy khi chọn sea đích là 2 hoặc 3 ở tab Sea." },

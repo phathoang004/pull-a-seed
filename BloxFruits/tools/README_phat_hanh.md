@@ -1,9 +1,9 @@
-# ZoneHub - Blox Fruits (bản thử nghiệm 2.5)
+# ZoneHub - Blox Fruits (bản thử nghiệm 2.6)
 
 Script tự farm cho game **Blox Fruits** trên Roblox. Không cần key.
 
 > **Lưu ý:** dùng script là trái luật Roblox và luật game, tài khoản có thể bị khóa. Nên dùng acc phụ.
-> **Bản 2.5 mới chỉ chạy trong giả lập, chưa chạy trong game thật.** Có thể còn lỗi.
+> **Bản 2.6 mới chỉ chạy trong giả lập, chưa chạy trong game thật.** Có thể còn lỗi.
 
 ## Cách chạy
 
@@ -21,15 +21,17 @@ Nút tròn trên màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 
 - Nhận nhiệm vụ hợp level ở sea đang đứng, gom quái thành một chùm rồi đánh.
 - Cộng điểm, bật Buso, nhập code 2x EXP, chống AFK.
-- Mua Buso và võ mạnh hơn khi đủ Beli.
+- Mua Buso và võ mạnh hơn khi đủ Beli. Võ nâng cấp như Godhuman, Dragon Talon, Superhuman (mới) tốn 2,5 đến 5 triệu Beli, đa số kèm 5.000 Fragment; hub chỉ mua khi thầy chịu dạy.
+- Sea 3, từ level 2600: đi tàu ngầm xuống Submerged để farm (mới). Phải hạ boss đảo Tiki trước.
 - Sea 3: hỏi Elite Hunter và săn Elite giữa hai nhiệm vụ.
 - Nhặt trái ác quỷ rơi trên đất rồi cất vào kho. Hub không bao giờ ăn trái.
 - Bật Instinct để né đòn nếu bạn đã học.
-- Làm nhiệm vụ lấy đồ (mới): kiếm Saber (level 250), kho báu Citizen (level 1850), tộc V2 (level 850, tốn 500.000 Beli). Có chìa khóa Rengoku hoặc đuốc Tushita trong túi thì tự đi mở.
-- Mua đồ hiếm khi có gấp đôi giá (mới): Geppo, Soru, Black Cape, Tomoe Ring, Instinct, kiếm huyền thoại, màu Haki. Muốn giữ Beli thì tắt ở tab Farm.
-- Cứ 10 phút săn một boss thấp hơn bạn ít nhất 50 level (mới).
-- Rớt mạng thì tự vào lại và farm tiếp (mới). Bị game đuổi hoặc bị cấm thì không.
-- Báo món đồ vừa nhận được ở tab Home (mới).
+- Làm nhiệm vụ lấy đồ: kiếm Saber (level 250), kho báu Citizen (level 1850), tộc V2 (level 850, tốn 500.000 Beli). Có chìa khóa Rengoku hoặc đuốc Tushita trong túi thì tự đi mở.
+- Lấy đồ Sea 3 (mới): rút Yama khi đã hạ đủ 30 Elite, làm chuỗi Cursed Dual Katana khi có cả Yama và Tushita, ghép Skull Guitar khi đủ nguyên liệu (tốn 500 Bones, 250 Ectoplasm, 1 Dark Fragment, 5.000 Fragment). **Trong chuỗi Cursed Dual Katana nhân vật có thể chết vài lần.** Không muốn thì tắt mục lấy đồ ở tab Farm.
+- Mua đồ hiếm khi có gấp đôi giá: Geppo, Soru, Black Cape, Tomoe Ring, Instinct, kiếm huyền thoại, màu Haki. Muốn giữ Beli thì tắt ở tab Farm.
+- Cứ 10 phút săn một boss thấp hơn bạn ít nhất 50 level.
+- Rớt mạng thì tự vào lại và farm tiếp. Bị game đuổi hoặc bị cấm thì không.
+- Báo món đồ vừa nhận được ở tab Home.
 
 ## Tùy chọn
 
@@ -37,10 +39,11 @@ Nút tròn trên màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 |---|---|
 | Farm ở Lâu đài ma để lấy xương rồi tự đổi món ngẫu nhiên (Sea 3, level 1975) | Home |
 | Farm ở Đảo bánh rồi gọi và đánh Cake Prince (Sea 3, level 2200) | Home |
+| Farm nguyên liệu Sea 3: đồ cho Godhuman, Conjured Cocoa, Scrap Metal và vài loại khác (mới) | Home |
 | Nhặt rương kiếm Beli | Home |
 | Tự đi raid và thức tỉnh chiêu (thử nghiệm, level 1100). Tốn 100.000 Beli mỗi lần | Boss |
 | Dùng chiêu Z X C V | Farm |
-| Giới hạn 20 FPS khi treo máy (mới) | Misc |
+| Giới hạn 20 FPS khi treo máy | Misc |
 | Hiện vị trí trái rơi, rương, boss | Misc |
 | Mua Instinct, kiếm huyền thoại, màu Haki | Misc |
 | Tắt từng việc hub tự làm, chỉnh gom quái, vũ khí, tốc độ bay | Farm |
@@ -52,7 +55,7 @@ Nút tròn trên màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 
 ## Chưa làm được
 
-Sea event, câu cá, tộc V3 trở lên, súng, PvP, nhiệm vụ từ level 2600 ở Submerged.
+Sea event, câu cá, tộc V3 trở lên, Sanguine Art, luyện mastery, súng, PvP.
 
 ## Báo lỗi
 
