@@ -14,3 +14,9 @@
 !/BuildAnAI/tools/
 /BuildAnAI/tools/*
 !/BuildAnAI/tools/README_phat_hanh.md
+!/BloxFruits/
+/BloxFruits/*
+!/BloxFruits/BloxFruits.lua
+!/BloxFruits/tools/
+/BloxFruits/tools/*
+!/BloxFruits/tools/README_phat_hanh.md
