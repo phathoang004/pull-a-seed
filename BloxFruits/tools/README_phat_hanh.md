@@ -1,9 +1,9 @@
-# ZoneHub - Blox Fruits (bản thử nghiệm 2.2)
+# ZoneHub - Blox Fruits (bản thử nghiệm 2.3)
 
 Script tự farm cho game **Blox Fruits** trên Roblox. Không cần key.
 
 > **Lưu ý:** dùng script là trái luật Roblox và luật game, tài khoản có thể bị khóa. Nên dùng acc phụ.
-> **Bản 2.2 mới chỉ chạy trong giả lập, chưa chạy trong game thật.** Có thể còn lỗi.
+> **Bản 2.3 mới chỉ chạy trong giả lập, chưa chạy trong game thật.** Có thể còn lỗi.
 
 ## Cách chạy
 
@@ -34,7 +34,7 @@ Nút tròn trên màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 | Tự làm nhiệm vụ mở Sea 2, Sea 3 (mặc định ở lại sea hiện tại) | Sea |
 | Bay tới đảo hoặc NPC | Teleport |
 
-**Một đòn trúng cả chùm** là phần dễ bị game soi nhất, tắt được ở tab Farm.
+**Đánh xen kẽ nhiều con / 1 con** (mới): một đòn trúng 3 con, đòn sau chỉ 1 con. Game vẫn có thể soi ra. Tắt hoặc đổi số con ở tab Farm.
 
 ## Chưa làm được
 

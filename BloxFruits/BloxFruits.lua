@@ -8,7 +8,7 @@
       Da do trong game : nhan quest, bay, danh quai thuong o Prison + Colosseum, Lv 190-296
                          (ban 1.0, log Volt 27/12/2026: 46/46 StartQuest = 0, xem NOTES muc 7).
                          Ban 2.0 vao Underwater City duoc nhung ket o do va hong nua menu.
-                         BAN 2.1 VA 2.2 CHUA CHAY TRONG GAME LAN NAO.
+                         BAN 2.1 DEN 2.3 CHUA CHAY TRONG GAME LAN NAO.
       Doc tu dump      : mo Sea 2 / Sea 3, cong dich chuyen, nut Home, code, Buso, trai ac quy, nhip danh
       Chua xac minh    : gom quai, bao trung ca bay (hub tu do roi ghi ra log), NOTES muc 6
 
@@ -18,7 +18,7 @@
     chay duoc chinh file nay ngoai game. Giu nguyen dieu do khi sua.
 ]]
 
-local VERSION = "2.2"
+local VERSION = "2.3"
 local GAME_KEY, GAME_TITLE = "BF", "Blox Fruits"
 local SG_KEY, READY_KEY = "__ZH_BF_SG", "ZH_BF_CONFIG_READY"
 
@@ -168,9 +168,11 @@ local defaultConfig = {
     gatherMax = 8,
     -- Studs/giay luc keo: keo deu, khong dich chuyen tuc thoi.
     gatherSpeed = 120,
-    -- Mot don bao trung ca bay. Client goc chi lam vay khi co Buddha, nen day la phan DE BI SOI NHAT.
+    -- Mot don bao trung nhieu con. Client goc chi lam vay khi co Buddha, nen day la phan DE BI SOI NHAT.
     -- Hub tu do xem con phu co mat mau khong; server khong tinh thi thoi (Fight.judge).
     gatherHitAll = true,
+    -- Dan xen: mot don trung chung nay con, don sau chi mot con, cu the lap lai. Nguoi dung yeu cau (CLAUDE.md D19).
+    packHit = 3,
 
     -- Mau duoi 30% thi bay len cao cho hoi toi 70%.
     hpRetreat = 0.3,
@@ -1581,8 +1583,10 @@ function Fight.maxTargets()
     local CU = R.CombatUtil
     local ok, n = pcall(function() return CU:CanCharacterMeleeAoe(LP.Character) end)
     n = ok and type(n) == "number" and n or 1
-    if Herd.busy() and Cfg.gatherHitAll and Fight.packOk ~= false and Cfg.gatherMax > n then
-        return Cfg.gatherMax, true
+    -- Co Buddha (n > 1) thi game da cho danh ca chum: khong can dan xen.
+    if n == 1 and Herd.busy() and Cfg.gatherHitAll and Fight.packOk ~= false then
+        Fight.wide = not Fight.wide
+        if Fight.wide then return math.min(Cfg.packHit, Cfg.gatherMax), true end
     end
     return n, false
 end
@@ -3350,13 +3354,14 @@ section("Farm", function()
     toggle(h, "BFGatherFirst", "Gom xong mới đánh", "gatherFirst", nil, Cfg)
     U.regain()
     h:AddToggle("BFHitAll", {
-        Text = "Một đòn trúng cả chùm", Default = Cfg.gatherHitAll == true,
-        Tooltip = "Dễ bị game soi nhất: người chơi thường chỉ đánh được vậy khi có Buddha. Tắt thì đánh từng con.",
+        Text = "Đánh xen kẽ nhiều con / 1 con", Default = Cfg.gatherHitAll == true,
+        Tooltip = "Một đòn trúng nhiều con, đòn sau chỉ 1 con. Vẫn có thể bị game soi. Tắt thì đòn nào cũng chỉ 1 con.",
         Callback = function(v)
             Cfg.gatherHitAll = v
             Fight.packOk, Fight.trial = nil, { n = 0, good = 0 }      -- bat lai thi thu lai tu dau
         end,
     })
+    slider(h, "BFPackHit", "Đòn nhiều trúng", "packHit", 2, 8, 0, " con")
     slider(h, "BFGatherRange", "Phạm vi gom", "gatherRange", 50, 350, 0, " studs")
     h:AddSlider("BFGatherMax", {
         Text = "Số quái mỗi chùm", Default = Cfg.gatherMax, Min = 2, Max = 10, Rounding = 0, Suffix = " con",
@@ -3605,7 +3610,7 @@ every(0.5, function()
         .. (S.eta and "\n" .. S.eta or "") .. (boost > 0 and string.format("\n2x EXP còn %.0f phút", boost / 60) or "")
     text.count = string.format("Giết %d  •  Xong %d nhiệm vụ  •  Chết %d", S.kills, S.quests, S.deaths)
     text.herd = paint("dim", "Chùm: " .. (Cfg.gather and S.herd or "tắt"))
-    text.pack = "Đánh cả chùm: " .. ((not (Cfg.gather and Cfg.gatherHitAll) and "tắt") or (Fight.packOk == nil and "đang thử")
+    text.pack = "Đánh xen kẽ " .. Cfg.packHit .. " / 1 con: " .. ((not (Cfg.gather and Cfg.gatherHitAll) and "tắt") or (Fight.packOk == nil and "đang thử")
         or (Fight.packOk and paint("good", "được") or paint("bad", "không, server chỉ tính một con")))
     text.swing = paint("dim", "Nhịp đánh: " .. S.swingInfo)
     text.log = #S.events > 0 and table.concat(S.events, "\n") or paint("dim", "Chưa có gì")
