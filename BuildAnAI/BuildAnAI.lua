@@ -5002,15 +5002,16 @@ function Do.unstick()
         if S.busyAt and os.clock() - S.busyAt > 60 then
             log("nhan vat ranh lai sau " .. math.floor(os.clock() - S.busyAt) .. " giay")
         end
-        S.busyAt = nil
+        S.busyAt, S.rest.unstick = nil, nil
         return
     end
     S.busyAt = S.busyAt or os.clock()
-    if why == "Dead" or os.clock() - math.max(S.busyAt, S.touchAt) < 180 or not ready("unstick") then
+    local seat = why == "Seat" or why == "InDrive"       -- dich chuyen trung ghe la tu ngoi xuong: dung day som
+    if why == "Dead" or os.clock() - math.max(S.busyAt, S.touchAt) < (seat and 20 or 180) or not ready("unstick") then
         return
     end
     rest("unstick", 60)
-    log("vang mat 3 phut ma nhan vat con ban (" .. why .. "), thoat ra de farm tiep")
+    log("khong ai choi ma nhan vat con ban (" .. why .. "), thoat ra de farm tiep")
     pcall(function() require(RS.Shared.UiService):CloseAllFrames() end)
     local ok, state = pcall(function() return require(Mod.init.Parent.StateManager) end)
     local function call(key, name, ...)
@@ -5028,6 +5029,7 @@ function Do.unstick()
     pcall(function()
         local h = LP.Character:FindFirstChildOfClass("Humanoid")
         if h.SeatPart then
+            log("dang ngoi: " .. h.SeatPart:GetFullName())
             h.Sit = false
         end
     end)
