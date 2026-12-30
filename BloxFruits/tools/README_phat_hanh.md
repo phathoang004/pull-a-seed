@@ -1,9 +1,9 @@
-# ZoneHub - Blox Fruits (bản thử nghiệm 2.7)
+# ZoneHub - Blox Fruits (bản thử nghiệm 2.8)
 
 Script tự farm cho game **Blox Fruits** trên Roblox. Không cần key.
 
 > **Lưu ý:** dùng script là trái luật Roblox và luật game, tài khoản có thể bị khóa. Nên dùng acc phụ.
-> **Bản 2.7 mới chỉ chạy trong giả lập, chưa chạy trong game thật.** Có thể còn lỗi.
+> **Phần luyện level đã chạy được trong game. Các việc mới của bản 2.8 mới chỉ chạy trong giả lập.** Có thể còn lỗi.
 
 ## Cách chạy
 
@@ -28,7 +28,9 @@ Nút tròn trên màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 - Nhặt trái ác quỷ rơi trên đất rồi cất vào kho. Hub không bao giờ ăn trái.
 - Bật Instinct để né đòn nếu bạn đã học.
 - Làm nhiệm vụ lấy đồ: kiếm Saber (level 250), kho báu Citizen (level 1850), tộc V2 (level 850, tốn 500.000 Beli). Có chìa khóa Rengoku hoặc đuốc Tushita trong túi thì tự đi mở.
-- Lấy đồ Sea 3 (mới): rút Yama khi đã hạ đủ 30 Elite, làm chuỗi Cursed Dual Katana khi có cả Yama và Tushita, ghép Skull Guitar khi đủ nguyên liệu (tốn 500 Bones, 250 Ectoplasm, 1 Dark Fragment, 5.000 Fragment). **Trong chuỗi Cursed Dual Katana nhân vật có thể chết vài lần.** Không muốn thì tắt mục lấy đồ ở tab Farm.
+- Hỏi NPC và làm giúp (mới): tộc V3 ở Sea 2 (2 triệu Beli, hub nhận việc và trả tiền, việc arowe giao bạn tự làm), Instinct V2 (5 triệu Beli), võ đường và Dragon Hunter ở Hydra.
+- Bật chiêu tộc và biến hình V4 khi đủ năng lượng (mới).
+- Lấy đồ Sea 3: rút Yama khi đã hạ đủ 30 Elite, làm chuỗi Cursed Dual Katana khi có cả Yama và Tushita, ghép Skull Guitar khi đủ nguyên liệu (tốn 500 Bones, 250 Ectoplasm, 1 Dark Fragment, 5.000 Fragment). **Trong chuỗi Cursed Dual Katana nhân vật có thể chết vài lần.** Không muốn thì tắt mục lấy đồ ở tab Farm.
 - Mua đồ hiếm khi có gấp đôi giá: Geppo, Soru, Black Cape, Tomoe Ring, Instinct, kiếm huyền thoại, màu Haki. Muốn giữ Beli thì tắt ở tab Farm.
 - Cứ 10 phút săn một boss thấp hơn bạn ít nhất 50 level.
 - Rớt mạng thì tự vào lại và farm tiếp. Bị game đuổi hoặc bị cấm thì không.
@@ -41,6 +43,8 @@ Nút tròn trên màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 | Farm ở Lâu đài ma để lấy xương rồi tự đổi món ngẫu nhiên (Sea 3, level 1975) | Home |
 | Farm ở Đảo bánh rồi gọi và đánh Cake Prince (Sea 3, level 2200) | Home |
 | Farm nguyên liệu Sea 3: đồ cho Godhuman, Conjured Cocoa, Scrap Metal và vài loại khác (mới) | Home |
+| Câu cá: tự xin cần, mua mồi, câu và bán cá (mới, thử nghiệm) | Home |
+| Rèn kiếm hoặc súng ở Blacksmith (mới) | Misc |
 | Đổi cách chọn nhiệm vụ: đúng level (mặc định) hoặc EXP nhanh nhất | Home |
 | Nhặt rương kiếm Beli | Home |
 | Tự đi raid và thức tỉnh chiêu (thử nghiệm, level 1100). Tốn 100.000 Beli mỗi lần | Boss |
@@ -57,7 +61,7 @@ Nút tròn trên màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 
 ## Chưa làm được
 
-Sea event, câu cá, tộc V3 trở lên, Sanguine Art, luyện mastery, súng, PvP.
+Sea event, thử thách tộc V4, đảo Prehistoric, luyện mastery, súng, PvP.
 
 ## Báo lỗi
 

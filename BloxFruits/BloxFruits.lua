@@ -18,7 +18,7 @@
     chay duoc chinh file nay ngoai game. Giu nguyen dieu do khi sua.
 ]]
 
-local VERSION = "2.7"
+local VERSION = "2.8"
 local GAME_KEY, GAME_TITLE = "BF", "Blox Fruits"
 local SG_KEY, READY_KEY = "__ZH_BF_SG", "ZH_BF_CONFIG_READY"
 
@@ -93,6 +93,7 @@ local defaultConfig = {
         items = true,    -- lam cac chuoi lay do: Saber, chia khoa Rengoku, duoc Tushita, Citizen, toc V2
         shop = true,     -- mua mot lan Geppo, Soru, phu kien, Instinct, kiem huyen thoai, mau Haki khi du gap doi gia
         rejoin = true,   -- rot mang thi vao lai va farm tiep; bi game duoi thi khong
+        ability = true,  -- bat chieu toc (phim T) va bien hinh toc V4 khi day nang luong
         elite = true,    -- Sea 3: nhan nhiem vu Elite Hunter roi ha Deandre / Diablo / Urban (DialoguesList.lua:5043-5092)
     },
 
@@ -280,7 +281,7 @@ local S = {        -- trang thai de hien len UI va chan doan
 
 -- Moi nhom ham la mot bang: Luau gioi han 200 local moi scope.
 local U, R, Quest, Nav, Fight, Farm, Herd = {}, {}, {}, {}, {}, {}, {}
-local Boss, Npc, Map, Fruit, Shop, Kai, Reload, Elite, Raid, Cake, Chest, Item = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+local Boss, Npc, Map, Fruit, Shop, Kai, Reload, Elite, Raid, Cake, Chest, Item, Fish = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 Farm.clock = {}    -- giay da mat cho tung S.phase; Heartbeat (muc 5) ghi vao day
 
 local function log(...)
@@ -2278,6 +2279,7 @@ HUB.styleAt = HUB.styleAt or {}        -- vo -> luc duoc thu mua lai
 Shop.styles = {
     -- Vo doi mastery hoac nguyen lieu: hoi NPC truoc (tham so true). 3 hoac mot cau chu = chua duoc (DialoguesList.lua:2598-2937,
     -- NPCs_TalonTeacher.lua). Tat ca can them 5.000 Fragment.
+    { key = "sanguineart", name = "Sanguine Art", cost = 5000000, frag = 5000, npc = "Shafi", cmd = "BuySanguineArt", ask = true, level = 1500 },
     { key = "dragontalon", name = "Dragon Talon", cost = 3000000, frag = 5000, npc = "Uzoth", cmd = "BuyDragonTalon", ask = true, level = 1500 },
     { key = "godhuman", name = "Godhuman", cost = 5000000, frag = 5000, npc = "Ancient Monk", cmd = "BuyGodhuman", ask = true, level = 1500 },
     { key = "sharkmankarate", name = "Sharkman Karate", cost = 2500000, frag = 5000, npc = "Sharkman Teacher", cmd = "BuySharkmanKarate", ask = true, level = 700 },
@@ -2385,6 +2387,7 @@ Shop.goods = {
     { "Electric Claw", "Previous Hero", "BuyElectricClaw", key = "electricclaw" },
     { "Dragon Talon", "Uzoth", "BuyDragonTalon", key = "dragontalon" },
     { "Godhuman", "Ancient Monk", "BuyGodhuman", key = "godhuman" },
+    { "Sanguine Art", "Shafi", "BuySanguineArt", key = "sanguineart" },
     -- DialoguesList.lua:2139-2147, 1975-1995, 2046-2060. Hai nguoi ban sau khong phai luc nao cung co mat.
     { "Instinct - 750.000", "Instinct Teacher", "KenTalk", "Buy", said = { [0] = "hoc duoc" }, other = "thieu tien hoac chua du dieu kien" },
     { "Kiem huyen thoai - 2.000.000", "Legendary Sword Dealer", "LegendarySwordDealer", "2",
@@ -2403,6 +2406,12 @@ Shop.saidElectro = { [0] = "can mot Lightning Bolt: nhan nhiem vu cua Mad Scient
 function Shop.buy()
     local g = Shop.want
     S.step = "mua " .. g[1]
+    if g.fn then                    -- viec bam tay khac mua do (ren vu khi)
+        local ok, r = pcall(g.fn)
+        Shop.want = nil
+        g.done(ok and r or "Bị lỗi: " .. tostring(r))
+        return
+    end
     local res = "khong toi duoc NPC " .. g[2] .. " (o sea khac?)"
     if Npc.go(g[2]) then
         local r = R.commF(g[3], g[4])
@@ -2602,7 +2611,8 @@ Kai.nextTry = 0
 Kai.repeats = 0
 
 -- Bay toi boss va danh. place: noi boss hay o, dung khi khong thay marker.
-function Kai.boss(name, place)
+-- off: het muon danh nua chua (tat cong tac, chon boss khac). Bam mua do thi luon ngung danh de di mua.
+function Kai.boss(name, place, off)
     local m, spot = Boss.find(name)
     if not m and Boss.worth(name, place) then
         Boss.visitAt[name] = os.clock()
@@ -2620,7 +2630,7 @@ function Kai.boss(name, place)
     end
     Nav.go(U.posOf(m) + Vector3.new(0, 25, 0), nil, 15)
     log("danh boss", m.Name)
-    local r = Fight.kill(m, Cfg.bossTimeout)
+    local r = Fight.kill(m, Cfg.bossTimeout, function() return Shop.want ~= nil or (off ~= nil and off()) end)
     S.target = nil
     log("boss", name, "->", r)
     if r == "khong an" or r == "het gio" then return false, "chua ha duoc " .. name, 120 end
@@ -3746,9 +3756,352 @@ function Item.shop()
     return false
 end
 
+------------------------------ VIEC LAM BANG REMOTE (ban 2.8) ------
+-- Toc V3 o NPC "arowe", Sea 2 (NPCs_Wenlocktoad.lua). -2 xong, -1 thieu 2 trieu, 0 nhan viec, 1 dang lam, 2 tra tien, 5 sai toc.
+-- Moi toc mot viec khac nhau, server chi tra ve mot cau chu: hub nhan viec va tra tien, viec o giua hien len menu.
+function Item.race3()
+    if R.sea() ~= 2 or U.level() < 1000 or not Npc.find("arowe", true) then return nil, 300 end
+    if not Npc.go("arowe") then return nil, 1800 end
+    local r = R.commF("Wenlocktoad", "1")
+    if r == -2 then return "xong" end
+    if r == 0 then
+        S.raceTask = tostring(R.commF("Wenlocktoad", "2"))
+        log("arowe giao viec:", S.raceTask)
+        return "nhan viec toc V3"
+    end
+    if r == 1 then S.raceTask = tostring(R.commF("Wenlocktoad", "info")) end
+    if r == 2 and (U.data("Beli") or 0) >= 4000000 then
+        log("arowe ->", R.commF("Wenlocktoad", "3"))
+        return "tra tien toc V3"
+    end
+    return nil, r == 1 and 900 or 3600
+end
+
+-- Instinct V2 o Hungry Man, 5 trieu Beli (NPCs_ObservationV2.lua). 0 da biet, 1 / 4 mua duoc, 2 / 5 con thieu trai, 6 du ba trai:
+-- dem cho Citizen lay bat (DialoguesList.lua:913). CHUA XAC MINH: ten ba trai, va chung nam thang trong workspace.
+Item.meal = { "Apple", "Banana", "Pineapple" }
+function Item.ken2()
+    if R.sea() ~= 3 or U.level() < 1800 or (U.data("Beli") or 0) < 10000000 then return nil, 300 end
+    if not Item.npc("Hungry Man", "Floating Turtle") then return nil, 1800 end
+    local r = R.commF("KenTalk2", "Start")
+    if r == 0 then return "xong" end
+    if r == 1 or r == 4 then
+        local ok = R.commF("KenTalk2", "Buy")
+        log("mua Instinct V2 ->", ok)
+        return ok == 0 and "xong" or nil, 1800
+    end
+    if r == 6 then
+        if not Item.npc("Citizen", "Floating Turtle") then return nil, 1800 end
+        R.commF("CitizenQuestProgress", "Citizen")
+        return Item.wait("Fruit Bowl", 3) and "lay bat trai cay" or nil, 1800
+    end
+    if r ~= 2 and r ~= 5 then return nil, 7200 end
+    for _, name in ipairs(Item.meal) do
+        local t = not Item.tool(name) and workspace:FindFirstChild(name)
+        if t and U.posOf(t) then
+            Item.touch(t, name)
+            if Item.wait(name, 2) then return "nhat " .. name end
+        end
+    end
+    return nil, 1200
+end
+
+-- Pole V2 (DialoguesList.lua:2961-3010): can moi chieu cua Pole (1st Form) va Rumble, 5.000 Fragment.
+function Item.pole()
+    if not Item.had then return nil, 15 end
+    if Item.owns("Pole (2nd Form)") then return "xong" end
+    if not Item.owns("Pole (1st Form)") or (U.data("Fragments") or 0) < 10000 or not Npc.find("Thunder God", true) then return nil, 600 end
+    if not Npc.go("Thunder God") then return nil, 1800 end
+    local r = R.commF("ThunderGodTalk", true)
+    if r == 2 then return "xong" end
+    if not r then return nil, 7200 end
+    log("mua Pole V2 ->", R.commF("ThunderGodTalk"))
+    return nil, 3600
+end
+
+-- Soul Cane mien phi sau khi pha may khoan Magma (DialoguesList.lua:325-360).
+function Item.cane()
+    if LP:GetAttribute("MagmaDrillPlugged") ~= true or not Npc.find("Hidden Sword Dealer", true) then return nil, 300 end
+    if not Npc.go("Hidden Sword Dealer") then return nil, 1800 end
+    local r = R.commF("ClaimDrillReward")
+    if r == 1 or r == 2 then return "xong" end
+    return nil, 1800
+end
+
+-- Vo duong o Hydra: nhan bai tap, du tien do thi nhan dai (NPCs_DojoTrainer.lua). Server tu dem trong luc farm.
+function Item.dojo()
+    if R.sea() ~= 3 or U.level() < 1575 then return nil, 600 end
+    if not Item.npc("Dojo Trainer", "Hydra") then return nil, 3600 end
+    local ev = R.net("RF/InteractDragonQuest")
+    local r = R.invoke(ev, 10, { NPC = "Dojo Trainer", Command = "RequestQuest" })
+    if type(r) ~= "table" then return nil, 14400 end            -- chua thanh thao Dragon Talon
+    if r.Completed then return "xong" end
+    local q = r.Quest
+    if type(q) ~= "table" then return nil, 7200 end             -- Timeout: het bai hom nay
+    S.dojo = string.format("%s: %s (%s/%s)", tostring(q.BeltName), tostring(q.Description or q.QuestName), tostring(q.Progress), tostring(q.Goal))
+    log("vo duong:", S.dojo)
+    if (tonumber(q.Progress) or 0) < (tonumber(q.Goal) or math.huge) then return nil, 1800 end
+    log("nhan dai ->", R.invoke(ev, 10, { NPC = "Dojo Trainer", Command = "ClaimQuest" }))
+    return "nhan dai " .. tostring(q.BeltName)
+end
+
+-- Dragon Hunter (NPCs_DragonHunter.lua): ha 3 Venomous Assailant / Hydra Enforcer thi roi Blaze Ember. Viec chat cay thi bo qua.
+-- Ember bay ra: client goc cham vao roi bao server (DojoTrainerClient.lua). Hub cung bay toi noi roi moi bao.
+Item.embers, Item.emberGot = {}, 0
+Item.hunted = { "Venomous Assailant", "Hydra Enforcer" }
+
+function Item.ember()
+    local e = table.remove(Item.embers, 1)
+    if not e then return false end
+    if os.clock() - e.t < 60 and Nav.go(e.p, nil, 4) then
+        Item.dojoNet:FireServer()
+        Item.emberGot = Item.emberGot + 1
+        task.wait(0.5)
+    end
+    return true
+end
+
+function Item.hunter()
+    if R.sea() ~= 3 or U.level() < 1575 then return nil, 600 end
+    if Item.ember() then return "nhat Blaze Ember " .. Item.emberGot end
+    if os.clock() < (Item.huntAt or 0) then return nil, Item.huntAt - os.clock() end      -- moi nua gio mot chuyen, con lai luyen level
+    if not Item.npc("Dragon Hunter", "Hydra") then return nil, 3600 end
+    local ev = R.net("RF/DragonHunter")
+    local r = R.invoke(ev, 10, { Context = "Check" })
+    if type(r) ~= "table" then return nil, 14400 end            -- "Locked": chua hoc xong o vo duong
+    if not r.Text then
+        R.invoke(ev, 10, { Context = "RequestQuest" })
+        r = R.invoke(ev, 10, { Context = "Check" })
+    end
+    local text, mob = type(r) == "table" and tostring(r.Text) or "", nil
+    for _, n in ipairs(Item.hunted) do
+        if text:find(n, 1, true) then mob = n end
+    end
+    log("Dragon Hunter:", text)
+    if not mob then return nil, 1800 end
+    Item.huntAt = os.clock() + 1800
+    local need, t0, dead = tonumber(text:match("(%d+)")) or 3, os.clock(), 0
+    while U.running() and dead < need and #Item.embers == 0 and os.clock() - t0 < 240 do
+        local m = Farm.mobs(mob)[1]
+        local at = m and U.posOf(m) or Farm.marker(function(n) return U.sameMob(n, mob) end)
+        if not at then break end
+        Nav.go(at + Vector3.new(0, 15, 0), nil, 15)
+        m = Farm.mobs(mob)[1]
+        if m and Fight.kill(m, 60) == "chet" then dead = dead + 1 end
+        S.target = nil
+        task.wait(0.1)
+    end
+    local t1 = os.clock()
+    while U.running() and dead > 0 and #Item.embers == 0 and os.clock() - t1 < 4 do task.wait(0.2) end
+    if #Item.embers == 0 and dead == 0 then return nil, 900 end
+    return "san cho Dragon Hunter " .. Item.emberGot
+end
+
+-- Su kien cua Modules.Net co the la "Virtual" (Net.lua:60-200), noi truc tiep vao RemoteEvent thi doc ra rac: phai hoi module.
+function R.event(name, flag)
+    local net = R.req("Modules", "Net")
+    local ok, ev = pcall(function() return net:RemoteEvent(name, flag) end)
+    return ok and ev or R.net("RE/" .. name)
+end
+
+task.spawn(function()
+    Item.dojoNet = R.event("DragonDojoEmber")
+    if not Item.dojoNet then return end
+    track(Item.dojoNet.OnClientEvent:Connect(function(d)
+        for _, cf in ipairs(type(d) == "table" and d.Context == "SpawnEmber" and d.Embers or {}) do
+            table.insert(Item.embers, { p = cf.Position, t = os.clock() })
+        end
+    end))
+end)
+
+-- Chieu toc (phim T: RaceAbility.lua:43) va bien hinh toc V4 khi thanh nang luong day (phim Y: RaceV4Button.lua:60-77).
+Item.racial = { "Last Resort", "Agility", "Water Body", "Heavenly Blood", "Heightened Senses", "Energy Core", "Primordial Reign" }
+every(2, function()
+    local ch = LP.Character
+    if not on("ability") or not ch or S.phase ~= "danh" then return end
+    local bar, form = ch:FindFirstChild("RaceEnergy"), ch:FindFirstChild("RaceTransformed")
+    local fire = U.path(RS, "Events", "ActivateRaceV4")
+    if bar and form and fire and bar.Value >= 1 and not form.Value then
+        U.apart(function() fire:Fire() end)
+    end
+    local ev = Remotes and Remotes:FindFirstChild("CommE")
+    if not ev or os.clock() - (S.racialAt or -99) < 30 then return end
+    for _, n in ipairs(Item.racial) do
+        if Item.tool(n) then
+            S.racialAt = os.clock()
+            ev:FireServer("ActivateAbility")
+            return
+        end
+    end
+end)
+
+-- Ren mon dang cam o Blacksmith (NPCs_Blacksmith.lua, CraftWindow_Requests.lua:46). Chi khi nguoi dung bam.
+function Item.forge(tool)
+    if not Npc.find("Blacksmith", true) or not Npc.go("Blacksmith") then return "Không tới được Blacksmith" end
+    if not U.hold(tool) then return "Không cầm được " .. tool.Name end
+    local ev = R.net("RF/EnchantInvoke")
+    if type(R.invoke(ev, 10, "CheckUpgrades", tool)) ~= "table" then return tool.Name .. " không nâng được nữa" end
+    local r = R.invoke(ev, 15, "Upgrade", tool)
+    log("ren", tool.Name, "->", r)
+    return r and "Đã gửi lệnh rèn " .. tool.Name or "Chưa đủ nguyên liệu để rèn " .. tool.Name
+end
+
+------------------------------ CAU CA (farmPlace = "fish") ---------
+-- FishingClient.lua:388-830, CatchingMinigame.lua:699: StartCasting -> CastLineAtLocation -> server bao SpawnFishOnBob -> Catching ->
+-- Catch(tien do, ruong, ti le trung). Thanh keo ca chay tu 0,5 toi 1 mat it nhat 6,7 giay (Config.lua), nen hub cho 8-10 giay moi bao.
+-- CHUA XAC MINH: server co doi gi them khong, ca rat hiem (co BossBattle) thi hub bo.
+Fish = { got = 0, miss = 0, unsold = 0, retry = 0, info = "chua cau" }
+
+function Fish.job(...) return R.invoke(R.net("RF/JobsRemoteFunction"), 10, "FishingNPC", ...) end
+function Fish.ask(...) return R.invoke(U.path(RS, "FishReplicated", "FishingRequest"), 15, ...) end
+
+function Fish.rod()
+    for _, t in ipairs(U.tools()) do
+        if t:FindFirstChild("FishingRodData") then return t end
+    end
+    return nil
+end
+
+function Fish.bait()
+    local d = U.path(LP, "Data", "FishingData")
+    local b = d and d:GetAttribute("SelectedBait")
+    return b ~= nil and b ~= "None" and b or nil
+end
+
+function Fish.rest(why, sec)
+    Fish.info, Fish.retry, Fish.miss = why, os.clock() + sec, 0
+    log("cau ca:", why, "-> luyen level", sec / 60, "phut")
+    return false
+end
+
+-- Can: cho Fisherman dua, hoac can da co. Moi: Basic Bait 1.000 Beli mot cai (BaitData.lua:12).
+function Fish.gear()
+    if not Fish.rod() then
+        if not Item.npc("Fisherman") then return Fish.rest("khong thay Fisherman", 1800) end
+        local own, list = nil, Fish.job("Rod", "Check", "Fisherman")
+        for _, r in pairs(type(list) == "table" and list or {}) do
+            if type(r) == "table" and r.IsOwned and (not own or r.IsEquipped) then own = r end
+        end
+        if own then Fish.job("Rod", "Equip", own.Name) else log("xin can cau ->", Fish.job("FirstTimeFreeRod")) end
+        local t0 = os.clock()
+        while U.running() and not Fish.rod() and os.clock() - t0 < 5 do task.wait(0.2) end
+        if not Fish.rod() then return Fish.rest("khong co can cau", 1800) end
+    end
+    if Fish.bait() then return true end
+    local stock = Item.stock() or {}
+    if (stock["Basic Bait"] or 0) < 1 then
+        if (U.data("Beli") or 0) < 20000 then return Fish.rest("thieu Beli mua moi", 1800) end
+        if not Item.npc("Fisherman") then return Fish.rest("khong thay Fisherman", 1800) end
+        log("mua 10 moi ->", R.invoke(R.net("RF/Craft"), 10, "Craft", "Basic Bait", 10, {}))
+        task.wait(1)
+    end
+    R.commF("LoadItem", "Basic Bait", { "Usables" })
+    local t0 = os.clock()
+    while U.running() and not Fish.bait() and os.clock() - t0 < 4 do task.wait(0.2) end
+    return Fish.bait() ~= nil or Fish.rest("khong gan duoc moi", 1800)
+end
+
+function Fish.water(p)
+    local f = R.req("Util", "GetWaterHeightAtLocation")
+    local ok, y = pcall(f, p)
+    if ok and type(y) == "number" and y > -1000 then return y end
+    local plane = U.path(workspace, "Map", "WaterBase-Plane")
+    return plane and plane.Position.Y + plane.Size.Y / 2 or 0
+end
+
+-- Cho dung va diem tha phao: tia ngang roi tia xuong nhu client goc, phai gap nuoc truoc khi gap dat.
+function Fish.spot()
+    local base = Npc.find("Fisherman", true) or U.pos()
+    local function open(a, dir)
+        local ok, hit = pcall(function()
+            local rule = RaycastParams.new()
+            rule.FilterDescendantsInstances = { LP.Character, workspace:FindFirstChild("Characters"), workspace:FindFirstChild("Enemies") }
+            return workspace:Raycast(a, dir, rule)
+        end)
+        return not ok or not hit or game:GetService("CollectionService"):HasTag(hit.Instance, "WaterBody")
+    end
+    for _, r in ipairs({ 0, 25, 50, 90, 140 }) do
+        for i = 0, 11 do
+            local d = Vector3.new(math.cos(i * math.pi / 6), 0, math.sin(i * math.pi / 6))
+            local stand = base + d * r
+            local y = Fish.water(stand)
+            -- Vong trong: dung ngay cho Fisherman neu sat mat nuoc. Vong ngoai: lo lung 8 studs tren nuoc, tren dau khong duoc co
+            -- dat (tia ban tu trong long dat ra thi khong cham gi, de tuong nham la thoang).
+            local low = r == 0 and base.Y - y < 20
+            stand = Vector3.new(stand.X, low and base.Y or y + 8, stand.Z)
+            local over = stand + d * 26
+            local clear = low or open(stand + Vector3.new(0, 80, 0), Vector3.new(0, -80, 0))
+            if clear and open(stand, d * 26) and open(over, Vector3.new(0, y + 1 - over.Y, 0)) then
+                return stand, Vector3.new(over.X, y, over.Z)
+            end
+        end
+    end
+    return nil
+end
+
+function Fish.step()
+    if Cfg.farmPlace ~= "fish" or os.clock() < Fish.retry then return false end
+    S.step, S.phase = "cau ca", "bay"
+    if not Fish.gear() then return true end
+    if Fish.unsold >= 20 and Item.npc("Fisherman") then
+        log("ban ca ->", Fish.job("SellFish"))
+        Fish.unsold, Fish.stand = 0, nil
+    end
+    if not Fish.stand then Fish.stand, Fish.aim = Fish.spot() end
+    if not Fish.stand then return Fish.rest("khong thay cho co nuoc", 1800) end
+    if not Nav.go(Fish.stand, nil, 3) then return true end
+    Nav.hold(Fish.stand)
+    if not U.hold(Fish.rod()) then return true end
+    S.phase, S.status, S.goodAt, Fish.bite = "cho", "tha cau, da duoc " .. Fish.got .. " con", os.clock(), nil
+    Fish.ask("StartCasting")
+    task.wait(1.2)
+    if not Fish.ask("CastLineAtLocation", Fish.aim, 60 + math.random() * 35, true) then
+        Fish.miss, Fish.stand = Fish.miss + 1, nil
+        if Fish.miss >= 4 then return Fish.rest("server khong nhan luot tha cau", 1800) end
+        task.wait(2)
+        return true
+    end
+    local t0 = os.clock()
+    while U.running() and not Fish.bite and os.clock() - t0 < 30 do task.wait(0.1) end
+    if not Fish.bite or not U.running() then
+        Fish.ask("Catching", false)
+        Fish.miss = Fish.miss + 1
+        if Fish.miss >= 4 then return Fish.rest("khong con nao can cau", 1800) end
+        return true
+    end
+    task.wait(0.35 + math.random() * 0.3)
+    Fish.ask("Catching", true)
+    local fight = 8 + math.random() * 2
+    t0 = os.clock()
+    while U.running() and os.clock() - t0 < fight do task.wait(0.2) end
+    local r = Fish.ask("Catch", 1, 0, 0.85 + math.random() * 0.1)
+    task.wait(1.5)
+    Fish.ask("RemoveBobberFish")
+    S.goodAt = os.clock()
+    if r then
+        Fish.got, Fish.unsold, Fish.miss = Fish.got + 1, Fish.unsold + 1, 0
+        Fish.info = "da cau " .. Fish.got .. " con"
+        if Fish.got % 5 == 1 then log(Fish.info) end
+    else
+        Fish.miss = Fish.miss + 1
+        if Fish.miss >= 4 then return Fish.rest("server khong tinh con ca nao", 1800) end
+    end
+    return true
+end
+
+task.spawn(function()
+    local ev = R.event("FishingRemote", true)
+    if not ev then return end
+    track(ev.OnClientEvent:Connect(function(who, key, fish)
+        if who == LP and key == "SpawnFishOnBob" then Fish.bite = fish or true end
+    end))
+end)
+
 Item.jobs = { { "Saber", Item.saber }, { "chia khoa", Item.keys }, { "duoc Tushita", Item.torches },
     { "Citizen", Item.citizen }, { "toc V2", Item.race }, { "Yama", Item.yama }, { "kiem doi", Item.cdk },
-    { "Soul Reaper", Item.reaper }, { "Skull Guitar", Item.guitar }, { "Sweet Chalice", Item.chalice } }
+    { "Soul Reaper", Item.reaper }, { "Skull Guitar", Item.guitar }, { "Sweet Chalice", Item.chalice },
+    { "toc V3", Item.race3 }, { "Instinct V2", Item.ken2 }, { "Pole V2", Item.pole }, { "Soul Cane", Item.cane },
+    { "vo duong", Item.dojo }, { "Dragon Hunter", Item.hunter } }
 
 function Item.step()
     for _, j in ipairs(Item.jobs) do
@@ -3930,7 +4283,7 @@ function Boss.step()
         spot = m and U.posOf(m) or spot
         if me and spot and Nav.world(spot) == Nav.world(me) and Boss.worth(n) then       -- khong qua cong vi viec phu (A8)
             S.step, Boss.skip[n] = "san boss " .. n, os.clock() + 1800
-            Kai.boss(n)
+            Kai.boss(n, nil, function() return not on("bosses") end)
             Boss.nextAt = os.clock() + Cfg.bossEvery
             return true
         end
@@ -3968,7 +4321,7 @@ end
 -- Cac viec chen giua hai quest.
 function Kai.extra(a)
     if a then return false end
-    return Kai.try("Cake Prince", Cake.step) or Kai.try("nhat trai", Fruit.step) or Kai.try("lay do", Item.step) or Kai.try("doi xuong", Shop.bones)
+    return Kai.try("cau ca", Fish.step) or Kai.try("Cake Prince", Cake.step) or Kai.try("nhat trai", Fruit.step) or Kai.try("lay do", Item.step) or Kai.try("doi xuong", Shop.bones)
         or Kai.try("san boss", Boss.step) or Kai.try("nhat ruong", Chest.step)
 end
 
@@ -4059,7 +4412,8 @@ function Kai.tick()
             Shop.buy()
         else
             S.step = "danh boss " .. Cfg.bossName
-            Kai.boss(Cfg.bossName)
+            local n = Cfg.bossName
+            Kai.boss(n, nil, function() return not ON.boss or Cfg.bossName ~= n end)
         end
         return
     end
@@ -4643,7 +4997,7 @@ section("Tong quan", function()
     toggle(g, "BFKaitun", "BẬT FARM", "kaitun",
         "Chỉ cần nút này. Hub nhận nhiệm vụ theo level, gom quái rồi đánh, cộng điểm, bật Haki, mua võ, nhập code tăng EXP và săn Elite ở Sea 3.")
     dropdown(g, "BFPlace", "Farm ở đâu", "farmPlace", { { "Theo level", "auto" }, { "Lâu đài ma (lấy xương)", "bones" },
-        { "Đảo bánh (gọi Cake Prince)", "cake" }, { "Nhặt rương (kiếm Beli)", "chest" },
+        { "Đảo bánh (gọi Cake Prince)", "cake" }, { "Nhặt rương (kiếm Beli)", "chest" }, { "Câu cá (thử nghiệm)", "fish" },
         { "Nguyên liệu Godhuman (Sea 3)", "god" }, { "Conjured Cocoa (Sea 3)", "cocoa" }, { "Scrap Metal (Sea 3)", "scrap" },
         { "Mini Tusk (Sea 3)", "tusk" }, { "Demonic Wisp (Sea 3)", "wisp" } },
         "Lâu đài ma cần Sea 3 và level 1975, Đảo bánh cần Sea 3 và level 2200. Chưa đủ thì hub vẫn farm theo level.")
@@ -4678,9 +5032,10 @@ section("Farm", function()
         { "stats", "Cộng điểm" }, { "buyBuso", "Mua Buso (25.000)" }, { "buyStyle", "Mua võ mạnh hơn", "Dark Step 150.000, Water Kung-fu 750.000. Võ nâng cấp như Dragon Talon, Godhuman tốn 2,5 đến 5 triệu và 5.000 Fragment, chỉ mua khi thầy chịu dạy." },
         { "buso", "Bật Buso" }, { "team", "Chọn phe khi vào server" }, { "antiAfk", "Chống AFK" },
         { "fruit", "Nhặt trái rơi rồi cất vào kho" }, { "ken", "Bật Instinct để né đòn", "Cần học Instinct trước, mua ở tab Misc." },
+        { "ability", "Dùng chiêu tộc", "Bật chiêu tộc V3 và biến hình V4 khi đủ năng lượng." },
         { "bonesTrade", "Đổi xương lấy món ngẫu nhiên", "Chỉ chạy khi chọn farm ở Lâu đài ma." },
         { "bosses", "Săn mọi boss đang sống", "Boss rớt kiếm và phụ kiện. Chỉ đánh boss thấp hơn bạn ít nhất 50 level, xen giữa hai nhiệm vụ." },
-        { "items", "Tự làm nhiệm vụ lấy đồ", "Kiếm Saber, chìa khóa Rengoku, đuốc Tushita, kho báu Citizen, tộc V2 (500.000 Beli), Yama, kiếm đôi Cursed Dual Katana, Skull Guitar. Kiếm đôi có bước phải đứng cho quái đánh nên nhân vật có thể chết." },
+        { "items", "Tự làm nhiệm vụ lấy đồ", "Kiếm Saber, chìa khóa Rengoku, đuốc Tushita, kho báu Citizen, tộc V2 (500.000 Beli), tộc V3 (2 triệu), Instinct V2 (5 triệu), Yama, kiếm đôi Cursed Dual Katana, Skull Guitar, võ đường và Dragon Hunter. Kiếm đôi có bước phải đứng cho quái đánh nên nhân vật có thể chết." },
         { "shop", "Tự mua đồ hiếm", "Geppo, Soru, Black Cape, Tomoe Ring, Instinct, kiếm huyền thoại, màu Haki. Chỉ mua khi có gấp đôi giá." },
         { "rejoin", "Rớt mạng thì tự vào lại", "Bị game đuổi hoặc bị cấm thì không vào lại." },
         { "unlock", "Làm nhiệm vụ mở sea", "Chỉ chạy khi chọn sea đích là 2 hoặc 3 ở tab Sea." },
@@ -4875,6 +5230,22 @@ section("Vo va Haki", function()
     toggle(g, "BFRoll", "Mua trái ngẫu nhiên mỗi 2 giờ", "rollFruit", "Tốn Beli, giá tăng theo level. Mua xong cất vào kho.")
 end)
 
+section("Remote nhanh", function()
+    local g = tabs.misc:AddLeftGroupbox("Rèn và câu cá", "hammer")
+    button(g, "Rèn kiếm hoặc súng đang cầm", function()
+        local tool = nil
+        for _, t in ipairs(U.tools()) do
+            if (t.ToolTip == "Sword" or t.ToolTip == "Gun") and (not tool or t.Parent == LP.Character) then tool = t end
+        end
+        if not tool then return notify("Trong túi không có kiếm hay súng", 4) end
+        Shop.want = { "ren " .. tool.Name, "Blacksmith", fn = function() return Item.forge(tool) end, done = function(s) notify(s, 5) end }
+    end, "Bay tới Blacksmith rồi rèn. Tốn nguyên liệu. Không cầm gì thì lấy cây có trong túi.")
+    button(g, "Bán hết cá", function()
+        task.spawn(function() notify("Fisherman: " .. tostring(Fish.job("SellFish") or "đứng cạnh Fisherman rồi bấm lại"), 5) end)
+    end, "Đứng cạnh Fisherman. Game giữ lại cá yêu thích và con nặng nhất mỗi loài.")
+    label(g, "remote")
+end)
+
 section("Code va phe", function()
     local g = tabs.misc:AddLeftGroupbox("Code", "ticket")
     U.regain()
@@ -5018,6 +5389,7 @@ every(0.5, function()
         or (Fight.packOk and paint("good", "được") or paint("bad", "không, server chỉ tính một con")))
     text.raid = paint("dim", "Raid: " .. Raid.info)
     text.swing = paint("dim", "Nhịp đánh: " .. S.swingInfo)
+    text.remote = paint("dim", string.format("Câu cá: %d con\nTộc V3: %s\nVõ đường: %s", Fish.got, S.raceTask or "chưa nhận", S.dojo or "chưa nhận"))
     text.items = #S.items > 0 and paint("money", table.concat(S.items, "\n")) or paint("dim", "Chưa có món mới")
     text.log = #S.events > 0 and table.concat(S.events, "\n") or paint("dim", "Chưa có gì")
     U.regain()
