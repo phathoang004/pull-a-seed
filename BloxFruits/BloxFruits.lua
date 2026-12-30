@@ -8,7 +8,7 @@
       Da do trong game : nhan quest, bay, danh quai thuong o Prison + Colosseum, Lv 190-296
                          (ban 1.0, log Volt 27/12/2026: 46/46 StartQuest = 0, xem NOTES muc 7).
                          Ban 2.0 vao Underwater City duoc nhung ket o do va hong nua menu.
-                         BAN 2.1 DEN 2.4 CHUA CHAY TRONG GAME LAN NAO.
+                         BAN 2.1 DEN 2.5 CHUA CHAY TRONG GAME LAN NAO.
       Doc tu dump      : mo Sea 2 / Sea 3, cong dich chuyen, nut Home, code, Buso, trai ac quy, nhip danh
       Chua xac minh    : gom quai, bao trung ca bay (hub tu do roi ghi ra log), NOTES muc 6
 
@@ -18,7 +18,7 @@
     chay duoc chinh file nay ngoai game. Giu nguyen dieu do khi sua.
 ]]
 
-local VERSION = "2.4"
+local VERSION = "2.5"
 local GAME_KEY, GAME_TITLE = "BF", "Blox Fruits"
 local SG_KEY, READY_KEY = "__ZH_BF_SG", "ZH_BF_CONFIG_READY"
 
@@ -89,7 +89,10 @@ local defaultConfig = {
         bonesTrade = true, -- chi khi farmPlace = "bones": doi xuong lay mon ngau nhien o Death King
         ken = true,      -- bat Instinct (ne don) khi da hoc
         raid = false,    -- ton 100.000 Beli moi 2 gio, va nut bat dau chua xac minh: de nguoi dung tu bat
-        bosses = false,  -- di danh moi boss dang song hop level
+        bosses = true,   -- di danh moi boss dang song, thap hon minh it nhat 50 level: boss roi kiem va phu kien
+        items = true,    -- lam cac chuoi lay do: Saber, chia khoa Rengoku, duoc Tushita, Citizen, toc V2
+        shop = true,     -- mua mot lan Geppo, Soru, phu kien, Instinct, kiem huyen thoai, mau Haki khi du gap doi gia
+        rejoin = true,   -- rot mang thi vao lai va farm tiep; bi game duoi thi khong
         elite = true,    -- Sea 3: nhan nhiem vu Elite Hunter roi ha Deandre / Diablo / Urban (DialoguesList.lua:5043-5092)
     },
 
@@ -191,6 +194,7 @@ local defaultConfig = {
     retreatHeight = 70,
     -- Danh mot con qua lau thi bo qua, tranh ket.
     mobTimeout = 90,
+    bossEvery = 600,         -- san boss (kaitun.bosses): moi lan mot con, cach nhau it nhat bay nhieu giay, con lai la farm
     bossTimeout = 600,
 
     ------------------------------------------------------------ QUEST
@@ -269,7 +273,7 @@ local S = {        -- trang thai de hien len UI va chan doan
 
 -- Moi nhom ham la mot bang: Luau gioi han 200 local moi scope.
 local U, R, Quest, Nav, Fight, Farm, Herd = {}, {}, {}, {}, {}, {}, {}
-local Boss, Npc, Map, Fruit, Shop, Kai, Reload, Elite, Raid, Cake, Chest = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
+local Boss, Npc, Map, Fruit, Shop, Kai, Reload, Elite, Raid, Cake, Chest, Item = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 Farm.clock = {}    -- giay da mat cho tung S.phase; Heartbeat (muc 5) ghi vao day
 
 local function log(...)
@@ -2929,6 +2933,359 @@ function Cake.step()
     return true
 end
 
+------------------------------ TU LAY DO ----------------------------
+-- Moi viec tra ve: "xong" (khoi lam nua), ten buoc vua lam, hoac nil + so giay cho. Tien do luon hoi server.
+-- Cham vao dau thi script cua game tu bao server; hub chi goi thay khi cham khong an, va goi ngay tai cho do.
+Item.done, Item.next, Item.last, Item.same = {}, {}, {}, {}
+
+function Item.tool(name)
+    for _, t in ipairs(U.tools()) do
+        if t.Name == name then return t end
+    end
+    return nil
+end
+
+-- Mot mon trong workspace.Map. Dao o xa thi chua nap: bay toi dia diem do roi tim lai.
+function Item.part(spot, ...)
+    local x = U.path(workspace, "Map", ...)
+    if x then return x end
+    local at = Map.find(spot)
+    if not at then
+        log("lay do: khong biet cho", spot)
+        return nil
+    end
+    S.phase, S.status = "bay", "toi " .. spot
+    Nav.go(at + Vector3.new(0, 60, 0), nil, 20)
+    task.wait(2)
+    x = U.path(workspace, "Map", ...)
+    if not x then log("lay do: khong thay", table.concat({ ... }, "."), "o", spot) end
+    return x
+end
+
+function Item.touch(part, what)
+    local at = U.posOf(part)
+    if not at then return false end
+    S.phase, S.status, S.goodAt = "bay", "cham " .. what, os.clock()
+    Nav.go(at + Vector3.new(0, 12, 0), nil, 2)
+    local ok = Nav.go(at, nil, 1.5)
+    task.wait(0.6)
+    return ok
+end
+
+-- Cho mot tool hien ra trong tui.
+function Item.wait(name, sec)
+    local t0 = os.clock()
+    while U.running() and not Item.tool(name) and os.clock() - t0 < sec do task.wait(0.2) end
+    return Item.tool(name)
+end
+
+-- NPC da biet cho, hoac thu ghe mot dia diem goi y. Khong di tim khap ban do cho mot viec phu.
+function Item.npc(name, hint)
+    if Npc.find(name, true) then return (Npc.go(name)) end
+    local at = hint and Map.find(hint)
+    if not at then return false end
+    S.phase, S.status = "bay", "tim " .. name
+    Nav.go(at + Vector3.new(0, 60, 0), nil, 30)
+    task.wait(1.5)
+    return Npc.find(name, true) ~= nil and (Npc.go(name)) or false
+end
+
+-- Boss cua chuoi lay do. Chua song thi 2 phut sau nhin lai; danh khong duoc thi 30 phut, khong bam mai mot con.
+function Item.boss(name)
+    local ok, _, wait = Kai.boss(name)
+    if ok then return "ha " .. name end
+    return nil, wait == 120 and 1800 or 120
+end
+
+-- Kiem Saber, Sea 1 (QuestPro.lua, DialoguesList.lua:527-598).
+function Item.saber()
+    if R.sea() ~= 1 or U.level() < 250 then return nil, 60 end
+    local p = R.commF("ProQuestProgress")
+    if type(p) ~= "table" then return nil, 600 end
+    if p.KilledShanks then return "xong" end
+    for i = 1, 5 do
+        if type(p.Plates) == "table" and not p.Plates[i] then
+            local b = Item.part("Jungle", "Jungle", "QuestPlates", "Plate" .. i, "Button")
+            if not b then return nil, 900 end
+            Item.touch(b, "nut " .. i .. " o Jungle")
+            local now = R.commF("ProQuestProgress")
+            if type(now) == "table" and type(now.Plates) == "table" and not now.Plates[i] then R.commF("ProQuestProgress", "Plate", i) end
+            return "nut " .. i
+        end
+    end
+    if not p.UsedTorch then
+        if not Item.tool("Torch") then
+            local t = Item.part("Jungle", "Jungle", "Torch")
+            if not t then return nil, 900 end
+            Item.touch(t, "ngon duoc")
+            if not Item.wait("Torch", 4) then
+                R.commF("ProQuestProgress", "GetTorch")
+                Item.wait("Torch", 4)
+            end
+            return "lay duoc"
+        end
+        local fire = Item.part("Desert", "Desert", "Burn", "Fire")
+        if not fire then return nil, 900 end
+        U.hold(Item.tool("Torch"))
+        Item.touch(fire, "cua go o Desert")
+        task.wait(6)            -- script cua game doi 5 giay roi moi bao DestroyTorch
+        local now = R.commF("ProQuestProgress")
+        if type(now) == "table" and not now.UsedTorch then R.commF("ProQuestProgress", "DestroyTorch") end
+        return "dot cua"
+    end
+    if not p.UsedCup then
+        if not Item.tool("Cup") then
+            local desert = Item.part("Desert", "Desert")
+            local cup = desert and desert:FindFirstChild("Cup", true)
+            if not cup then return nil, 900 end
+            Item.touch(cup, "cai coc")
+            if not Item.wait("Cup", 4) then
+                R.commF("ProQuestProgress", "GetCup")
+                Item.wait("Cup", 4)
+            end
+            return "lay coc"
+        end
+        local water = Item.part("Frozen Village", "Ice", "ParticleDrop", "Water")
+        if not water then return nil, 900 end
+        U.hold(Item.tool("Cup"))
+        task.wait(1.2)          -- script cua game do coc moi 1 giay
+        Item.touch(water, "nuoc nho giot")
+        R.commF("ProQuestProgress", "FillCup", Item.tool("Cup"))
+        if not Item.npc("Sick Man", "Frozen Village") then return nil, 900 end
+        U.hold(Item.tool("Cup"))
+        log("Sick Man ->", R.commF("ProQuestProgress", "SickMan"))
+        return "dua nuoc"
+    end
+    if not p.TalkedSon then
+        if not Item.npc("Rich Man", "Pirate Village") then return nil, 900 end
+        log("Rich Man ->", R.commF("ProQuestProgress", "RichSon"))
+        return "gap Rich Man"
+    end
+    if not p.KilledMob then
+        return Item.boss("Mob Leader")
+    end
+    if not p.UsedRelic then
+        if not Item.tool("Relic") then
+            if not Item.npc("Rich Man", "Pirate Village") then return nil, 900 end
+            R.commF("ProQuestProgress", "RichSon")
+            Item.wait("Relic", 4)
+            return "lay Relic"
+        end
+        local jungle, door = Item.part("Jungle", "Jungle"), nil
+        for _, c in ipairs(jungle and jungle:GetChildren() or {}) do
+            if c.Name == "Final" and not c:FindFirstChild("Invis") then door = c end
+        end
+        if not door then return nil, 900 end
+        U.hold(Item.tool("Relic"))
+        task.wait(1.2)
+        Item.touch(door:FindFirstChild("Part") or door, "cua Saber")
+        task.wait(1)
+        local now = R.commF("ProQuestProgress")
+        if type(now) == "table" and not now.UsedRelic then R.commF("ProQuestProgress", "PlaceRelic") end
+        return "mo cua"
+    end
+    return Item.boss("Saber Expert")
+end
+
+-- Chia khoa quai roi ra thi di mo luon, Sea 2 (DressPhoeyuAndChest.lua): Hidden Key = kiem Rengoku, Library Key = Death Step.
+function Item.keys()
+    if R.sea() ~= 2 then return nil, 60 end
+    local jobs = { { "Hidden Key", "OpenRengoku", { "RengokuChest", "Detection" } },
+        { "Library Key", "OpenLibrary", { "Hall", "LibraryDoor", "Keyhole", "Detect" } } }
+    for _, j in ipairs(jobs) do
+        if Item.tool(j[1]) then
+            local d = Item.part("Ice Castle", "IceCastle", table.unpack(j[3]))
+            if not d then return nil, 900 end
+            U.hold(Item.tool(j[1]))
+            Item.touch(d, "cho dung " .. j[1])
+            log(j[1], "->", Item.tool(j[1]) and R.commF(j[2]) or "da dung")
+            return j[1]
+        end
+    end
+    return nil, 20
+end
+
+-- Co Holy Torch thi di dot 5 cot duoc mo cua Tushita, Sea 3 (QuestSea3.lua).
+function Item.torches()
+    if R.sea() ~= 3 or not Item.tool("Holy Torch") then return nil, 20 end
+    local p = R.commF("TushitaProgress")
+    if type(p) ~= "table" or p.OpenedDoor then return p and "xong" or nil, 300 end
+    for i, lit in pairs(p.Torches or {}) do
+        if not lit then
+            local t = Item.part("Floating Turtle", "Turtle", "QuestTorches", "Torch" .. i)
+            if not t then return nil, 600 end
+            U.hold(Item.tool("Holy Torch"))
+            Item.touch(t, "cot duoc " .. i)
+            local now = R.commF("TushitaProgress")
+            if type(now) == "table" and type(now.Torches) == "table" and not now.Torches[i] then R.commF("TushitaProgress", "Torch", i) end
+            return "cot duoc " .. i
+        end
+    end
+    return nil, 60
+end
+
+-- Citizen, Sea 3 (DialoguesList.lua:866-925, CitizenQuestPro.lua): 50 Forest Pirate, Captain Elephant, kho bau.
+function Item.citizen()
+    if R.sea() ~= 3 or U.level() < 1850 or not Npc.find("Citizen", true) then return nil, 120 end
+    local p = R.commF("CitizenQuestProgress")
+    if type(p) ~= "table" then return nil, 600 end
+    if p.KilledBandits and p.KilledBoss and p.FoundTreasure then return "xong" end
+    if not p.KilledBandits or not p.KilledBoss then
+        if not Npc.go("Citizen") then return nil, 600 end
+        local r = R.commF("CitizenQuestProgress", "Citizen")
+        if r == 0 then
+            log("Citizen -> nhan 50 Forest Pirate:", R.commF("StartQuest", "CitizenQuest", 1))
+            task.wait(1)
+            return "nhan nhiem vu Citizen"
+        end
+        return Item.boss("Captain Elephant")
+    end
+    local t = Item.part("Floating Turtle", "Turtle", "Treasure")
+    if not t then return nil, 600 end
+    Item.touch(t, "kho bau")
+    local now = R.commF("CitizenQuestProgress")
+    if type(now) == "table" and not now.FoundTreasure then R.commF("CitizenQuestProgress", "FoundTreasure") end
+    return "kho bau"
+end
+
+-- Nang toc len V2 o Alchemist, Sea 2 (NPCs_Alchemist.lua): ba bong hoa va 500.000 Beli.
+-- CHUA XAC MINH: hoa 1 va 2 nam thang trong workspace, hoa 3 do Swan Pirate roi ra.
+function Item.race()
+    if R.sea() ~= 2 or U.level() < 850 or (U.data("Beli") or 0) < 500000 then return nil, 120 end
+    local have = {}
+    for i = 1, 3 do have[i] = Item.tool("Flower " .. i) ~= nil end
+    if not Item.hasRace or (have[1] and have[2] and have[3]) then
+        if not Item.npc("Alchemist", "Green Zone") then return nil, 1800 end
+        local r = R.commF("Alchemist", "1")
+        log("Alchemist ->", r)
+        if r == -2 or r == 5 then return "xong" end
+        if r == 0 then log("nhan nhiem vu hoa ->", R.commF("Alchemist", "2")) end
+        if r == 2 then
+            log("tra 500.000 nang toc ->", R.commF("Alchemist", "3"))
+            return "nang toc V2"
+        end
+        if r ~= 0 and r ~= 1 then return nil, 3600 end
+        Item.hasRace = true
+        return "gap Alchemist"
+    end
+    for i = 1, 2 do
+        local f = not have[i] and (workspace:FindFirstChild("Flower" .. i) or workspace:FindFirstChild("Flower " .. i))
+        if f and U.posOf(f) and (Item.flowerAt or -1e9) + 120 < os.clock() then
+            Item.flowerAt = os.clock()
+            Item.touch(f, "bong hoa " .. i)
+            Item.wait("Flower " .. i, 3)
+            return "hoa " .. i
+        end
+    end
+    if not have[3] then
+        for _ = 1, 8 do
+            local m = Farm.mobs("Swan Pirate")[1]
+            local at = m and U.posOf(m) or Farm.marker(function(n) return U.sameMob(n, "Swan Pirate") end)
+            if not at or not U.running() then break end
+            S.phase, S.status = "bay", "tim hoa 3 tu Swan Pirate"
+            Nav.go(at + Vector3.new(0, 15, 0), nil, 15)
+            m = Farm.mobs("Swan Pirate", 300)[1]
+            if m then Fight.kill(m, 60) end
+            S.target = nil
+            if Item.wait("Flower 3", 0.5) then return "hoa 3" end
+        end
+    end
+    return nil, 240
+end
+
+-- Mua mot lan bang Beli. Chi mua khi co gap doi gia, va chi hoi NPC dang thay duoc. Ma tra ve: 1 = duoc, 2 = da co.
+Item.wants = {
+    { "Geppo", 10000, "Ability Teacher", function() return R.commF("BuyHaki", "Geppo") end },
+    { "Soru", 100000, "Ability Teacher", function() return R.commF("BuyHaki", "Soru") end },
+    { "Black Cape", 50000, "Parlus", function() return R.commF("AccessoryTalk", "Parlus") == 0 and R.commF("BuyItem", "Black Cape") end },
+    { "Swordsman Hat", 150000, "Hasan", function() return R.commF("AccessoryTalk", "Hasan") == 0 and R.commF("BuyItem", "Swordsman Hat") end },
+    { "Tomoe Ring", 500000, "Yoshi", function() return R.commF("AccessoryTalk", "Yoshi") == 0 and R.commF("BuyItem", "Tomoe Ring") end },
+    { "Instinct", 750000, "Instinct Teacher", function()
+        local r = R.commF("KenTalk", "Start")       -- 0 = da biet, 1 = chiu day (DialoguesList.lua:2098-2147)
+        return r == 0 and 2 or (r == 1 and R.commF("KenTalk", "Buy") == 0 and 1 or r)
+    end },
+    { "Kiem huyen thoai", 2000000, "Legendary Sword Dealer", function()
+        local name = R.commF("LegendarySwordDealer", "1")
+        local r = name and R.commF("LegendarySwordDealer", "2")
+        if name then log("nguoi ban kiem dang co:", name) end
+        return r == 1 and "duoc " .. name or r      -- con kiem khac, lan sau hoi tiep
+    end, again = true },
+    { "Mau Haki", 1000000, "Barista Cousin", function()
+        local name = R.commF("ColorsDealer", "1")
+        local r = type(name) == "string" and R.commF("ColorsDealer", "2")
+        return r == 1 and "duoc " .. name or r
+    end, again = true },
+}
+
+function Item.shop()
+    local beli = U.data("Beli") or 0
+    for _, w in ipairs(Item.wants) do
+        if not Item.done[w[1]] and beli >= w[2] * 2 and os.clock() > (Item.next[w[1]] or 0) and Npc.find(w[3], true)
+            and (w[3] ~= "Ability Teacher" or HUB.hasBuso or not on("buyBuso")) then        -- Buso truoc, no tang sat thuong
+            Item.next[w[1]] = os.clock() + 1800
+            S.step = "mua " .. w[1]
+            local there, seat = Npc.go(w[3])
+            if there then
+                local r = w[4]()
+                if r == nil and seat then seat.bad = os.clock() + 7200 end      -- NPC dung dan: lan sau toi cho khac (A6)
+                log("mua", w[1], "->", r)
+                if (r == 1 or r == 2) and not w.again then Item.done[w[1]] = true end
+            end
+            return true
+        end
+    end
+    return false
+end
+
+Item.jobs = { { "Saber", Item.saber }, { "chia khoa", Item.keys }, { "duoc Tushita", Item.torches },
+    { "Citizen", Item.citizen }, { "toc V2", Item.race } }
+
+function Item.step()
+    for _, j in ipairs(Item.jobs) do
+        local name = j[1]
+        if on("items") and not Item.done[name] and os.clock() >= (Item.next[name] or 0) then
+            local ok, step, wait = pcall(j[2])
+            if not ok then
+                log("lay do " .. name .. " bi loi, 30 phut sau thu lai: " .. tostring(step))
+                Item.next[name] = os.clock() + 1800
+            elseif step == "xong" then
+                log("lay do:", name, "da xong")
+                Item.done[name] = true
+            elseif step then
+                S.step = "lay do " .. name .. ": " .. step
+                if step == Item.last[name] then Item.same[name] = Item.same[name] + 1 else Item.same[name] = 1 end
+                if Item.last[name] ~= step then log(S.step) end
+                Item.last[name] = step
+                if Item.same[name] >= 4 then        -- lam 4 lan khong qua duoc buoc nay: farm da, nua gio sau thu lai
+                    log("ket o buoc", step, "-> 30 phut sau thu lai")
+                    Item.next[name], Item.same[name], Item.last[name] = os.clock() + 1800, 0, nil
+                end
+                return true
+            else
+                Item.next[name] = os.clock() + (wait or 300)
+            end
+        end
+    end
+    return on("shop") and Item.shop() or false
+end
+
+-- Kho do: ten -> so luong (cung nguon voi Fruit.stored, nhung lay moi loai).
+function Item.stock()
+    local svc, conf, out = R.req("ItemReplicationService"), R.req("ItemConfig"), {}
+    if not svc or not conf or not svc.IsInitialized then return nil end
+    local ok, items = pcall(function() return svc:GetItems(svc.KEYS.QUANTITY) end)
+    if not ok or type(items) ~= "table" then return nil end
+    for _, it in pairs(items) do
+        pcall(function()
+            if it.Value > 0 then
+                local key = conf.match(it.ItemId):unwrap().Index.StorageKey
+                out[key] = (out[key] or 0) + it.Value
+            end
+        end)
+    end
+    return out
+end
+
 ------------------------------ RUONG, TRAI ROI, XUONG, BOSS --------
 -- Ruong mang tag "_ChestTagged", het thi server dat IsDisabled = true (ChestSettings.lua:6, ClientChest.lua:169-190).
 Chest.skip, Chest.got = {}, 0
@@ -3041,6 +3398,7 @@ function Boss.names()
     if R.sea() == 3 then
         for _, n in ipairs(Elite.names) do add(n, 1500) end
         for _, n in ipairs(Cake.names) do add(n, 2200) end
+        add("Longma", 2000)          -- giu kiem Tushita, sau canh cua 5 cot duoc
     end
     table.sort(out)
     if #out == 0 then out[1] = "-" end
@@ -3048,14 +3406,19 @@ function Boss.names()
 end
 
 -- Di mot vong cac boss dang song, hop level. Danh khong duoc thi 10 phut sau moi quay lai con do.
-Boss.skip = {}
+Boss.skip, Boss.nextAt = {}, os.clock() + Cfg.bossEvery
 function Boss.step()
-    if not on("bosses") then return false end
+    if not on("bosses") or Cfg.farmPlace ~= "auto" or os.clock() < Boss.nextAt then return false end
+    local me = U.pos()
     local names, level = Boss.names()
     for _, n in ipairs(names) do
-        if (level[n] or 0) <= U.level() and (Boss.skip[n] or 0) < os.clock() and Boss.worth(n) then
-            S.step, Boss.skip[n] = "san boss " .. n, os.clock() + 600
+        local m, spot = nil, nil
+        if (level[n] or 0) + 50 <= U.level() and (Boss.skip[n] or 0) < os.clock() then m, spot = Boss.find(n) end
+        spot = m and U.posOf(m) or spot
+        if me and spot and Nav.world(spot) == Nav.world(me) and Boss.worth(n) then       -- khong qua cong vi viec phu (A8)
+            S.step, Boss.skip[n] = "san boss " .. n, os.clock() + 1800
             Kai.boss(n)
+            Boss.nextAt = os.clock() + Cfg.bossEvery
             return true
         end
     end
@@ -3076,7 +3439,7 @@ end
 -- Cac viec chen giua hai quest.
 function Kai.extra(a)
     if a then return false end
-    return Kai.try("Cake Prince", Cake.step) or Kai.try("nhat trai", Fruit.step) or Kai.try("doi xuong", Shop.bones)
+    return Kai.try("Cake Prince", Cake.step) or Kai.try("nhat trai", Fruit.step) or Kai.try("lay do", Item.step) or Kai.try("doi xuong", Shop.bones)
         or Kai.try("san boss", Boss.step) or Kai.try("nhat ruong", Chest.step)
 end
 
@@ -3273,10 +3636,55 @@ every(10, function()
     end
 end)
 
+-- Bao do moi nhan: so kho moi 10 giay, chi ke mon truoc do chua co.
+S.items = {}
+every(10, function()
+    local now, old = Item.stock(), Item.had
+    if not now then return end
+    Item.had = now
+    for key, n in pairs(old and now or {}) do
+        if not old[key] then
+            log("NHAN DUOC:", key, "x" .. n)
+            table.insert(S.items, 1, os.date("%H:%M") .. "  " .. key)
+            S.items[9] = nil
+            if HUB.onItem then pcall(HUB.onItem, key) end
+        end
+    end
+end)
+
+-- Treo may: rot mang, dung yen qua lau hoac server dong thi vao lai va farm tiep. Bi game duoi, bi cam, hay mo tai khoan o
+-- may khac thi dung yen: do la quyet dinh cua game hoac cua chu tai khoan.
+local Stay = { tries = 0, at = 0, OK = { "Idle", "ConnectionLost", "Timeout", "Packet", "Raknet", "Transport", "Maintenance", "Shutdown", "ServerEmpty", "Playerless" } }
+function Stay.may(name)
+    for _, word in ipairs(name:find("Attestation", 1, true) and {} or Stay.OK) do
+        if name:find(word, 1, true) then return true end
+    end
+    return false
+end
+every(5, function()
+    if not on("rejoin") then return end
+    U.regain()
+    local ok, code = pcall(function() return game:GetService("GuiService"):GetErrorCode().Name end)
+    if not ok or code == "OK" then return end
+    if not Stay.may(code) then
+        if Stay.last ~= code then log("mat ket noi (" .. code .. "): khong tu vao lai") end
+        Stay.last = code
+    elseif Stay.at == 0 then
+        Stay.at = os.clock() + 10
+        log("mat ket noi (" .. code .. "), 10 giay nua vao lai")
+    elseif os.clock() >= Stay.at then
+        Stay.tries = Stay.tries + 1
+        Stay.at = os.clock() + math.min(300, 30 * 2 ^ (Stay.tries - 1))
+        log("vao lai game, lan", Stay.tries)
+        Reload.arm()
+        pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, LP) end)
+    end
+end)
+
 HUB.ON, HUB.Cfg, HUB.S, HUB.version = ON, Cfg, S, VERSION
 HUB.api = { U = U, R = R, Quest = Quest, Nav = Nav, Herd = Herd, Fight = Fight, Farm = Farm, Boss = Boss,
     Npc = Npc, Map = Map, Fruit = Fruit, Shop = Shop, Kai = Kai, Reload = Reload, Elite = Elite,
-    Raid = Raid, Cake = Cake, Chest = Chest }
+    Raid = Raid, Cake = Cake, Chest = Chest, Item = Item, Stay = Stay }
 
 local function shutdown()
     HUB.generation = HUB.generation + 1
@@ -3601,6 +4009,8 @@ local function notify(text, sec)
     pcall(function() Library:Notify({ Title = "ZoneHub", Description = text, Time = sec or 5 }) end)
 end
 
+HUB.onItem = function(key) notify("Nhận được: " .. key, 8) end
+
 -- Moi phan cua menu dung rieng: mot phan loi thi cac phan sau van hien.
 local function section(name, fn)
     U.regain()
@@ -3712,6 +4122,7 @@ section("Tong quan", function()
     label(n, "count")
     local l = tabs.home:AddRightGroupbox("Nhật ký", "scroll-text")
     label(l, "log")
+    label(tabs.home:AddRightGroupbox("Đồ mới nhận", "gift"), "items")
     local i = tabs.home:AddRightGroupbox("ZoneHub Info", "info")
     U.regain()
     i:AddLabel("Game: " .. GAME_TITLE, true)
@@ -3733,7 +4144,10 @@ section("Farm", function()
         { "buso", "Bật Buso" }, { "team", "Chọn phe khi vào server" }, { "antiAfk", "Chống AFK" },
         { "fruit", "Nhặt trái rơi rồi cất vào kho" }, { "ken", "Bật Instinct để né đòn", "Cần học Instinct trước, mua ở tab Misc." },
         { "bonesTrade", "Đổi xương lấy món ngẫu nhiên", "Chỉ chạy khi chọn farm ở Lâu đài ma." },
-        { "bosses", "Săn mọi boss đang sống", "Chỉ đánh boss hợp level, xen giữa hai nhiệm vụ." },
+        { "bosses", "Săn mọi boss đang sống", "Boss rớt kiếm và phụ kiện. Chỉ đánh boss thấp hơn bạn ít nhất 50 level, xen giữa hai nhiệm vụ." },
+        { "items", "Tự làm nhiệm vụ lấy đồ", "Kiếm Saber, chìa khóa Rengoku, đuốc Tushita, kho báu Citizen, tộc V2 (500.000 Beli)." },
+        { "shop", "Tự mua đồ hiếm", "Geppo, Soru, Black Cape, Tomoe Ring, Instinct, kiếm huyền thoại, màu Haki. Chỉ mua khi có gấp đôi giá." },
+        { "rejoin", "Rớt mạng thì tự vào lại", "Bị game đuổi hoặc bị cấm thì không vào lại." },
         { "unlock", "Làm nhiệm vụ mở sea", "Chỉ chạy khi chọn sea đích là 2 hoặc 3 ở tab Sea." },
     }) do
         toggle(g, "BFKai_" .. r[1], r[2], r[1], r[3], Cfg.kaitun)
@@ -3946,6 +4360,10 @@ section("Tien ich", function()
         Text = "Tắt hình 3D khi treo máy", Default = false,
         Callback = function(v) pcall(function() RunService:Set3dRenderingEnabled(not v) end) end,
     })
+    g:AddToggle("BFLowFps", {
+        Text = "Giới hạn 20 FPS khi treo máy", Default = false, Tooltip = "Máy đỡ nóng, mở nhiều acc nhẹ hơn.",
+        Callback = function(v) pcall(function() setfpscap(v and 20 or 60) end) end,
+    })
     -- Home Point cua nut "home" (DialoguesList.lua:478-509), khac diem hoi sinh khi chet.
     button(g, "Đặt Home Point", function()
         local r = R.commF("SetSpawnPoint")
@@ -4065,6 +4483,7 @@ every(0.5, function()
         or (Fight.packOk and paint("good", "được") or paint("bad", "không, server chỉ tính một con")))
     text.raid = paint("dim", "Raid: " .. Raid.info)
     text.swing = paint("dim", "Nhịp đánh: " .. S.swingInfo)
+    text.items = #S.items > 0 and paint("money", table.concat(S.items, "\n")) or paint("dim", "Chưa có món mới")
     text.log = #S.events > 0 and table.concat(S.events, "\n") or paint("dim", "Chưa có gì")
     U.regain()
     for key, value in pairs(text) do put(key, value) end
