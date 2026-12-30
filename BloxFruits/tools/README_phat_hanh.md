@@ -1,9 +1,9 @@
-# ZoneHub - Blox Fruits (bản thử nghiệm 2.3)
+# ZoneHub - Blox Fruits (bản thử nghiệm 2.4)
 
 Script tự farm cho game **Blox Fruits** trên Roblox. Không cần key.
 
 > **Lưu ý:** dùng script là trái luật Roblox và luật game, tài khoản có thể bị khóa. Nên dùng acc phụ.
-> **Bản 2.3 mới chỉ chạy trong giả lập, chưa chạy trong game thật.** Có thể còn lỗi.
+> **Bản 2.4 mới chỉ chạy trong giả lập, chưa chạy trong game thật.** Có thể còn lỗi.
 
 ## Cách chạy
 
@@ -22,13 +22,21 @@ Nút tròn trên màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 - Nhận nhiệm vụ hợp level ở sea đang đứng, gom quái thành một chùm rồi đánh.
 - Cộng điểm, bật Buso, nhập code 2x EXP, chống AFK.
 - Mua Buso và võ mạnh hơn khi đủ Beli.
-- Sea 3 (mới): hỏi Elite Hunter và săn Elite giữa hai nhiệm vụ.
+- Sea 3: hỏi Elite Hunter và săn Elite giữa hai nhiệm vụ.
+- Nhặt trái ác quỷ rơi trên đất rồi cất vào kho (mới). Hub không bao giờ ăn trái.
+- Bật Instinct để né đòn nếu bạn đã học (mới).
 
 ## Tùy chọn
 
 | Mục | Ở tab |
 |---|---|
-| Farm ở Lâu đài ma để lấy xương (mới, cần Sea 3 và level 1975) | Home |
+| Farm ở Lâu đài ma để lấy xương rồi tự đổi món ngẫu nhiên (Sea 3, level 1975) | Home |
+| Farm ở Đảo bánh rồi gọi và đánh Cake Prince (mới, Sea 3, level 2200) | Home |
+| Nhặt rương kiếm Beli (mới) | Home |
+| Tự đi raid và thức tỉnh chiêu (mới, thử nghiệm, level 1100). Tốn 100.000 Beli mỗi lần | Boss |
+| Săn mọi boss đang sống, dùng chiêu Z X C V (mới) | Farm |
+| Hiện vị trí trái rơi, rương, boss (mới) | Misc |
+| Mua Instinct, kiếm huyền thoại, màu Haki (mới) | Misc |
 | Tắt từng việc hub tự làm, chỉnh gom quái, vũ khí, tốc độ bay | Farm |
 | Săn một boss đã chọn | Boss |
 | Tự làm nhiệm vụ mở Sea 2, Sea 3 (mặc định ở lại sea hiện tại) | Sea |
@@ -38,7 +46,7 @@ Nút tròn trên màn hình hoặc phím Ctrl phải để ẩn/hiện menu.
 
 ## Chưa làm được
 
-Cake Prince, raid, sea event, súng, PvP, nhiệm vụ từ level 2600 ở Submerged.
+Sea event, câu cá, nâng tộc, súng, PvP, nhiệm vụ từ level 2600 ở Submerged.
 
 ## Báo lỗi
 

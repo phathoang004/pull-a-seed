@@ -8,7 +8,7 @@
       Da do trong game : nhan quest, bay, danh quai thuong o Prison + Colosseum, Lv 190-296
                          (ban 1.0, log Volt 27/12/2026: 46/46 StartQuest = 0, xem NOTES muc 7).
                          Ban 2.0 vao Underwater City duoc nhung ket o do va hong nua menu.
-                         BAN 2.1 DEN 2.3 CHUA CHAY TRONG GAME LAN NAO.
+                         BAN 2.1 DEN 2.4 CHUA CHAY TRONG GAME LAN NAO.
       Doc tu dump      : mo Sea 2 / Sea 3, cong dich chuyen, nut Home, code, Buso, trai ac quy, nhip danh
       Chua xac minh    : gom quai, bao trung ca bay (hub tu do roi ghi ra log), NOTES muc 6
 
@@ -18,7 +18,7 @@
     chay duoc chinh file nay ngoai game. Giu nguyen dieu do khi sua.
 ]]
 
-local VERSION = "2.3"
+local VERSION = "2.4"
 local GAME_KEY, GAME_TITLE = "BF", "Blox Fruits"
 local SG_KEY, READY_KEY = "__ZH_BF_SG", "ZH_BF_CONFIG_READY"
 
@@ -85,12 +85,23 @@ local defaultConfig = {
         codes = true,    -- nhap code 2x EXP, tung cai mot
         team = true,     -- chon team khi vua vao server
         antiAfk = true,
+        fruit = true,    -- nhat trai ac quy roi tren dat roi cat vao kho, khong bao gio an
+        bonesTrade = true, -- chi khi farmPlace = "bones": doi xuong lay mon ngau nhien o Death King
+        ken = true,      -- bat Instinct (ne don) khi da hoc
+        raid = false,    -- ton 100.000 Beli moi 2 gio, va nut bat dau chua xac minh: de nguoi dung tu bat
+        bosses = false,  -- di danh moi boss dang song hop level
         elite = true,    -- Sea 3: nhan nhiem vu Elite Hunter roi ha Deandre / Diablo / Urban (DialoguesList.lua:5043-5092)
     },
 
     -- "auto" = quest nhieu Exp moi giay nhat. "bones" = chi quest Haunted (Sea 3, Lv 1975+, Quests.lua:37-38) de kiem
-    -- xuong; chua du level hoac o sea khac thi tu ve auto.
+    -- xuong; "cake" = quest CakeQuest (Lv 2200+) va goi Cake Prince; "chest" = nhat ruong, het ruong thi farm quest.
+    -- Chua du level hoac o sea khac thi tu ve auto.
     farmPlace = "auto",
+
+    -- Chip raid: Flame, Ice, Quake, Light, Dark, Spider, Magma, Buddha, Sand (100.000 Beli), Phoenix, Dough (1.000 Fragment).
+    raidChip = "Flame",
+    -- Xong raid thi mua chieu thuc tinh cho trai dang dung neu du Fragment.
+    raidAwaken = true,
 
     -- Cap de mo sea ke tiep: 700 (DialoguesList.lua:657), 1500 (DialoguesList.lua:970).
     sea2Level = 700,
@@ -258,7 +269,7 @@ local S = {        -- trang thai de hien len UI va chan doan
 
 -- Moi nhom ham la mot bang: Luau gioi han 200 local moi scope.
 local U, R, Quest, Nav, Fight, Farm, Herd = {}, {}, {}, {}, {}, {}, {}
-local Boss, Npc, Map, Fruit, Shop, Kai, Reload, Elite = {}, {}, {}, {}, {}, {}, {}, {}
+local Boss, Npc, Map, Fruit, Shop, Kai, Reload, Elite, Raid, Cake, Chest = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 Farm.clock = {}    -- giay da mat cho tung S.phase; Heartbeat (muc 5) ghi vao day
 
 local function log(...)
@@ -619,18 +630,20 @@ end
 -- Chon quest nhieu Exp moi giay nhat, khong phai quest level cao nhat. Vi du trong Quests.lua:
 -- God's Guard (Lv 450) 607k/con con Shanda (Lv 475) chi 555k/con; Snow Trooper (1000) 2.81M/con
 -- con Winter Warrior (1050) 2.67M/con.
+Quest.places = { bones = { level = 1975, quest = "Haunted" }, cake = { level = 2200, quest = "CakeQuest" } }
 function Quest.pick()
     if type(Quests) ~= "table" then return nil end
     local lvl, now, live = U.level(), os.clock(), Quest.census()
     local list, best, cur = {}, nil, nil
-    local bones = Cfg.farmPlace == "bones" and lvl >= 1975 and R.sea() == 3
+    local place = Quest.places[Cfg.farmPlace]
+    local only = place and lvl >= place.level and R.sea() == 3 and place.quest or nil
     for _, e in ipairs(Quest.npcs()) do
         local arr = Quests[e.InternalQuestName]
         local sub = e.InternalQuestName:sub(1, 9) == "Submerged"
         local _, dist = Nav.route(e.Position)
         -- dist vo cung: o the gioi khac ma cong dang dong. Bo qua chu khong chan quest do.
         if type(arr) == "table" and dist < math.huge and not (sub and Cfg.skipSubmerged)
-            and (not bones or e.InternalQuestName:sub(1, 7) == "Haunted") then
+            and (not only or e.InternalQuestName:sub(1, #only) == only) then
             for idx, q in ipairs(arr) do
                 local mob, count = next(q.Task or {})
                 local key = e.InternalQuestName .. "#" .. idx
@@ -2222,6 +2235,12 @@ Shop.goods = {
     { "Electric Claw", "Previous Hero", "BuyElectricClaw", key = "electricclaw" },
     { "Dragon Talon", "Uzoth", "BuyDragonTalon", key = "dragontalon" },
     { "Godhuman", "Ancient Monk", "BuyGodhuman", key = "godhuman" },
+    -- DialoguesList.lua:2139-2147, 1975-1995, 2046-2060. Hai nguoi ban sau khong phai luc nao cung co mat.
+    { "Instinct - 750.000", "Instinct Teacher", "KenTalk", "Buy", said = { [0] = "hoc duoc" }, other = "thieu tien hoac chua du dieu kien" },
+    { "Kiem huyen thoai - 2.000.000", "Legendary Sword Dealer", "LegendarySwordDealer", "2",
+        said = { [0] = "thieu tien", [1] = "mua duoc", [2] = "da co roi" }, other = "nguoi ban het hang" },
+    { "Mau Haki", "Barista Cousin", "ColorsDealer", "2",
+        said = { [0] = "thieu tien", [1] = "hoc duoc", [2] = "da biet roi" }, other = "het hang" },
 }
 
 -- Ma tra ve cua lenh mua (DialoguesList.lua:1078-2960, Library.lua:586-610). Rieng Electro co bo ma
@@ -2237,7 +2256,7 @@ function Shop.buy()
     local res = "khong toi duoc NPC " .. g[2] .. " (o sea khac?)"
     if Npc.go(g[2]) then
         local r = R.commF(g[3], g[4])
-        res = (g[3] == "BuyElectro" and Shop.saidElectro or Shop.said)[r] or "server tra ve " .. tostring(r)
+        res = (g.said or g[3] == "BuyElectro" and Shop.saidElectro or Shop.said)[r] or g.other or "server tra ve " .. tostring(r)
         if r == 1 and g.key then
             Quest.timing = {}
             HUB.ownStyle = true
@@ -2287,6 +2306,31 @@ every(3, function()
         end
     end
 end)
+
+-- Instinct: tu ne don trong luc danh. Lam dung nhu phim E cua game (Observation.lua:98-131): doi co cua OM roi bao server.
+-- Het luot ne thi server tat, 5 giay sau moi bat lai duoc.
+every(2, function()
+    local ch, om = LP.Character, R.Global and R.Global.OM
+    if not on("ken") or S.phase ~= "danh" or not ch or not ch:HasTag("Ken") or ch:FindFirstChild("KenDisabled") then return end
+    local ev = Remotes and Remotes:FindFirstChild("CommE")
+    if type(om) ~= "table" or om.active or not ev or os.clock() - (S.kenAt or -9) < 6 then return end
+    S.kenAt = os.clock()
+    U.apart(function() om:setActive(true) end)
+    if om.active then ev:FireServer("Ken", true) end
+end)
+
+-- Dung chieu: bam phim that, game tu lo hoi chieu. Huong chieu theo con tro chuot nen chieu ban xa co the truot.
+do
+    local i, KEYS = 0, { "Z", "X", "C", "V" }
+    every(1.2, function()
+        if not on("skills") or not U.running() or S.phase ~= "danh" then return end
+        i = i % #KEYS + 1
+        local vim, key = game:GetService("VirtualInputManager"), Enum.KeyCode[KEYS[i]]
+        vim:SendKeyEvent(true, key, false, game)
+        task.wait(0.1)
+        vim:SendKeyEvent(false, key, false, game)
+    end)
+end
 
 -- Buso la lenh bat/tat (Aura.lua:16-21): chi goi khi da hoc va dang tat.
 every(2, function()
@@ -2691,6 +2735,351 @@ function Elite.step(a)
     return true
 end
 
+------------------------------ RAID (Lv 1100, Sea 2 va 3) ----------
+-- Mua chip: DialoguesList_RaidChip.lua:52-68, gia va thoi gian cho: Raids.lua:3-5. Dang o trong raid: attribute
+-- IslandRaiding (Effect_Receiver.lua:39-45) hoac dong ho RaidTimer (RaidStatus.lua:118-133).
+-- CHUA XAC MINH: ten nut "RaidSummon2" va ten dao "Island 1".."Island 5" khong co trong dump. Hub tim luc chay, khong thay
+-- thi ghi ra log roi farm tiep.
+Raid.nextTry, Raid.ignore, Raid.goodAt, Raid.info = 0, 0, 0, "chua chay"
+
+function Raid.inside()
+    if os.clock() < Raid.ignore then return false end
+    for _, o in ipairs({ LP, LP.Character }) do
+        local v = o and o:GetAttribute("IslandRaiding")
+        if v and v ~= "" and v ~= 0 then return true end
+    end
+    local timer = U.path(LP, "PlayerGui", "Main", "TopHUDList", "RaidTimer")
+    return timer ~= nil and timer.Visible == true
+end
+
+-- Dao co so lon nhat quanh day: dao sau chi hien ra khi dao truoc da sach.
+function Raid.island()
+    local loc, me, best, top = U.path(workspace, "_WorldOrigin", "Locations"), U.pos(), nil, 0
+    for _, c in ipairs(loc and me and loc:GetChildren() or {}) do
+        local n, p = tonumber(c.Name:match("^Island (%d)$")), U.posOf(c)
+        if n and n > top and p and (p - me).Magnitude < 4500 then best, top = p, n end
+    end
+    return best, top
+end
+
+function Raid.fight()
+    if not Raid.started then
+        Raid.started, Raid.goodAt = true, os.clock()
+        log("da vao raid")
+    end
+    S.step, Raid.info = "danh raid", "dang danh"
+    local m = Farm.mobs(nil, 1500)[1]
+    if m then
+        local r = Fight.kill(m, 60, function() return not Raid.inside() end, m.Name)
+        S.target = nil
+        S.kills = S.kills + Fight.reap() + (r == "chet" and 1 or 0)
+        if r == "chet" then Raid.goodAt = os.clock() else Farm.skip[m] = os.clock() + 5 end
+        return
+    end
+    local at, n = Raid.island()
+    S.phase, S.status = "cho", "cho quai raid" .. (n > 0 and " o dao " .. n or "")
+    if at and (at - U.pos()).Magnitude > 80 then
+        S.phase = "bay"
+        Nav.go(at + Vector3.new(0, 60, 0), function() return U.running() and Farm.mobs(nil, 300)[1] == nil end, 20)
+    else
+        Nav.rest()
+        task.wait(0.3)
+    end
+    S.goodAt = os.clock()
+    if os.clock() - Raid.goodAt > 120 then
+        log("trong raid ma 2 phut khong co quai nao: quay lai farm")
+        Raid.ignore, Raid.started = os.clock() + 600, nil
+    end
+end
+
+-- Het raid duoc dua toi Mysterious Entity (NPCs_MysteriousEntity.lua:20-95): 0 = khong noi duoc, 1 = trai nay chua
+-- thuc tinh duoc, bang = chieu ke tiep va gia Fragment.
+function Raid.after()
+    Raid.started, Raid.info = nil, "vua xong"
+    local p, t0 = nil, os.clock()
+    while U.running() and not p and os.clock() - t0 < 8 do
+        task.wait(0.5)
+        p = Npc.find("Mysterious Entity", true)
+        if p and U.pos() and (p - U.pos()).Magnitude > 1500 then p = nil end
+    end
+    log("het raid", p and "| thay Mysterious Entity" or "")
+    if not p or not Npc.go("Mysterious Entity") then return end
+    for _ = 1, 6 do
+        local r = Cfg.raidAwaken and R.commF("Awakener", "Check")
+        if type(r) ~= "table" or type(r.Cost) ~= "number" or (U.data("Fragments") or 0) < r.Cost then break end
+        local ok = R.commF("Awakener", "Awaken")
+        log("thuc tinh chieu", r.Key, "gia", r.Cost, "->", ok)
+        if ok ~= 1 then break end
+        task.wait(0.5)
+    end
+    log("roi phong thuc tinh ->", R.commF("Awakener", "Teleport"))
+    task.wait(2)
+end
+
+function Raid.chip()
+    for _, t in ipairs(U.tools()) do
+        if t.Name == "Special Microchip" then return t end
+    end
+    return nil
+end
+
+function Raid.button()
+    local map = workspace:FindFirstChild("Map")
+    for _, d in ipairs(map and map:GetDescendants() or {}) do
+        if d:IsA("ClickDetector") and d:GetFullName():find("RaidSummon", 1, true) then return d, U.posOf(d.Parent) end
+    end
+    return nil
+end
+
+-- true = vua lam mot viec cho raid. Dang o trong raid thi danh luon, ke ca khi nguoi dung tu vao.
+function Raid.step(a)
+    if Raid.inside() then
+        Raid.fight()
+        return true
+    end
+    if Raid.started then
+        Raid.after()
+        return true
+    end
+    local now, sea = os.clock(), R.sea()
+    if a or not on("raid") or now < Raid.nextTry or (sea ~= 2 and sea ~= 3) or U.level() < 1100 then return false end
+    local hard = Cfg.raidChip == "Phoenix" or Cfg.raidChip == "Dough"
+    local money, price = hard and "Fragments" or "Beli", hard and 1000 or 100000
+    if not Raid.chip() and (U.data(money) or 0) < price then return false end
+    Raid.nextTry = now + 1800
+    S.step = "di raid " .. Cfg.raidChip
+    if not Npc.go("Mysterious Scientist") then return true end
+    if not Raid.chip() then
+        local r = R.commF("RaidsNpc", "Select", Cfg.raidChip, money)
+        log("mua chip", Cfg.raidChip, "->", r)
+        task.wait(1)
+        if not Raid.chip() then
+            Raid.info = "chua mua duoc chip: " .. tostring(r)
+            return true
+        end
+    end
+    local cd, at = Raid.button()
+    if not cd or type(fireclickdetector) ~= "function" then
+        Raid.info = "co chip nhung khong thay nut bat dau raid"
+        log(Raid.info)
+        return true
+    end
+    U.hold(Raid.chip())
+    if not Nav.go(at + Vector3.new(0, 4, 0)) then return true end
+    fireclickdetector(cd)
+    log("bam nut raid")
+    local t0 = os.clock()
+    while U.running() and not Raid.inside() and os.clock() - t0 < 30 do
+        S.phase, S.status, S.goodAt = "cho", "cho raid bat dau", os.clock()
+        task.wait(0.5)
+    end
+    Raid.info = Raid.inside() and "da vao" or "bam nut roi ma raid khong bat dau"
+    if not Raid.inside() then log(Raid.info) else Raid.nextTry = os.clock() + 7200 end
+    return true
+end
+
+------------------------------ CAKE PRINCE (farmPlace = "cake") ----
+-- NPC tra ve mot cau chu; co "open the portal now" la du quai, goi lai khong kem true thi mo cong
+-- (DialoguesList.lua:4543-4580). Cho cua cong khong co trong dump: tim tam guong trong Map.CakeLoaf, khong thay thi
+-- bay thang toi boss.
+Cake.names = { "Cake Prince", "Dough King" }
+Cake.nextAsk, Cake.nextFight = 0, 0
+
+function Cake.mirror()
+    local box = U.path(workspace, "Map", "CakeLoaf")
+    for _, d in ipairs(box and box:GetDescendants() or {}) do
+        if d:IsA("BasePart") and d:FindFirstChildOfClass("TouchTransmitter") and d:GetFullName():lower():find("mirror", 1, true) then
+            return d.Position
+        end
+    end
+    return nil
+end
+
+function Cake.step()
+    if Cfg.farmPlace ~= "cake" or R.sea() ~= 3 or U.level() < 2200 then return false end
+    local now = os.clock()
+    for _, name in ipairs(Cake.names) do
+        local m, spot = Boss.find(name)
+        if (m or spot) and now > Cake.nextFight then
+            Cake.nextFight = now + 300
+            S.step = "danh " .. name
+            local door = Cake.mirror()
+            if door then
+                S.phase, S.status = "bay", "vao cong " .. name
+                Nav.go(door, nil, 2)
+                task.wait(2)
+            end
+            local _, why, _, dead = Kai.boss(name, spot)
+            log(name, "->", dead and "da ha" or why, "| cong:", door and "thay" or "khong thay")
+            if dead then Cake.nextFight, Cake.nextAsk = 0, 0 end
+            return true
+        end
+    end
+    if now < Cake.nextAsk or not Npc.find("drip_mama", true) then return false end
+    Cake.nextAsk = now + 300
+    S.step = "hoi cong Cake Prince"
+    if not Npc.go("drip_mama") then return true end
+    local r = tostring(R.commF("CakePrinceSpawner", true))
+    log("drip_mama ->", r)
+    if r:find("open the portal now", 1, true) then
+        log("mo cong ->", R.commF("CakePrinceSpawner"))
+        Cake.nextAsk = now + 60
+        task.wait(3)
+    end
+    return true
+end
+
+------------------------------ RUONG, TRAI ROI, XUONG, BOSS --------
+-- Ruong mang tag "_ChestTagged", het thi server dat IsDisabled = true (ChestSettings.lua:6, ClientChest.lua:169-190).
+Chest.skip, Chest.got = {}, 0
+
+function Chest.list()
+    local me, out = U.pos(), {}
+    for _, c in ipairs(me and game:GetService("CollectionService"):GetTagged("_ChestTagged") or {}) do
+        local p = U.posOf(c)
+        if p and c:IsDescendantOf(workspace) and not c:GetAttribute("IsDisabled") and Nav.world(p) == Nav.world(me)
+            and (Chest.skip[c] or 0) < os.clock() then
+            table.insert(out, { c = c, p = p, d = (p - me).Magnitude })
+        end
+    end
+    table.sort(out, function(x, y) return x.d < y.d end)
+    return out
+end
+
+function Chest.step()
+    if Cfg.farmPlace ~= "chest" then return false end
+    local e = Chest.list()[1]
+    if not e then return false end
+    S.step, S.phase, S.status = "nhat ruong", "bay", "bay toi ruong " .. e.c.Name
+    Chest.skip[e.c] = os.clock() + 300
+    if Nav.go(e.p, nil, 2) then
+        local t0 = os.clock()
+        while U.running() and e.c.Parent and not e.c:GetAttribute("IsDisabled") and os.clock() - t0 < 1.5 do task.wait(0.1) end
+        if not e.c.Parent or e.c:GetAttribute("IsDisabled") then Chest.got, S.goodAt = Chest.got + 1, os.clock() end
+    end
+    return true
+end
+
+-- Trai roi nam thang trong workspace voi ten "Sand Fruit" (dump: Workspace.Sand Fruit.ClientEatScript).
+Fruit.badDrop, Fruit.fullUntil = {}, 0
+
+function Fruit.drops()
+    local out = {}
+    for _, t in ipairs(workspace:GetChildren()) do
+        if t.Name:match("Fruit%s*$") and (t:IsA("Tool") or t:IsA("Model")) and t:FindFirstChild("Handle") then
+            table.insert(out, { t = t, p = U.posOf(t.Handle) })
+        end
+    end
+    return out
+end
+
+function Fruit.step()
+    if not on("fruit") or os.clock() < Fruit.fullUntil then return false end
+    local me = U.pos()
+    for _, e in ipairs(me and Fruit.drops() or {}) do
+        if (Fruit.badDrop[e.t] or 0) < os.clock() and Nav.world(e.p) == Nav.world(me) then
+            Fruit.badDrop[e.t] = os.clock() + 600
+            S.step, S.phase, S.status = "nhat " .. e.t.Name, "bay", "bay toi " .. e.t.Name
+            local name, there, t0 = e.t.Name, Nav.go(e.p, function() return U.running() and e.t.Parent == workspace end, 2), os.clock()
+            while there and U.running() and e.t.Parent == workspace and os.clock() - t0 < 3 do task.wait(0.1) end
+            local got = Fruit.held()
+            log("nhat " .. name .. " ->", #got > 0 and "duoc" or "khong duoc")
+            for _, t in ipairs(got) do
+                if not Fruit.store(t) then Fruit.fullUntil = os.clock() + 1800 end
+            end
+            return true
+        end
+    end
+    return false
+end
+
+-- Doi xuong o Death King (NPCs_Halloween1.lua:31-89). Chi doi mon ngau nhien, mon khac de nguoi dung tu chon.
+Shop.nextBones = 0
+function Shop.bones()
+    local now = os.clock()
+    if not on("bonesTrade") or Cfg.farmPlace ~= "bones" or R.sea() ~= 3 or now < Shop.nextBones
+        or not Npc.find("Death King", true) then return false end
+    Shop.nextBones = now + 1800
+    S.step = "doi xuong"
+    if not Npc.go("Death King") then return true end
+    local have, pages, left, mins = R.commF("Bones", "Check")
+    if type(have) ~= "number" or type(pages) ~= "table" or type(pages[1]) ~= "table" then return true end
+    local pick, names = nil, {}
+    for i, o in pairs(pages[1]) do
+        table.insert(names, tostring(o[1]) .. "=" .. tostring(o[2]))
+        if tostring(o[1]):lower():find("random", 1, true) and type(o[2]) == "number" then pick = { i = i, cost = o[2] } end
+    end
+    log("xuong:", have, "| con", left, "luot |", table.concat(names, ", "))
+    while pick and U.running() and have >= pick.cost and (left or 0) > 0 do
+        local r = R.commF("Bones", "Buy", 1, pick.i)
+        log("doi xuong ->", r)
+        if r ~= 1 then break end
+        have, left = have - pick.cost, left - 1
+        task.wait(1)
+    end
+    if left == 0 and type(mins) == "number" then Shop.nextBones = os.clock() + mins * 60 + 30 end
+    return true
+end
+
+-- Boss cua sea nay: quest co dung 1 muc tieu, cong cac boss khong co quest thuong. Tra ve danh sach ten, ten -> level.
+function Boss.names()
+    local out, level = {}, {}
+    local function add(n, lv)
+        if n and not level[n] then
+            level[n] = lv or 0
+            table.insert(out, n)
+        end
+    end
+    for _, e in ipairs(Quest.npcs()) do
+        for _, q in ipairs(type(Quests) == "table" and Quests[e.InternalQuestName] or {}) do
+            local mob, count = next(q.Task or {})
+            if count == 1 then add(mob, q.LevelReq) end
+        end
+    end
+    if R.sea() == 1 then add("Ice Admiral", 700) end
+    if R.sea() == 2 then add("Don Swan", 1000) end
+    if R.sea() == 3 then
+        for _, n in ipairs(Elite.names) do add(n, 1500) end
+        for _, n in ipairs(Cake.names) do add(n, 2200) end
+    end
+    table.sort(out)
+    if #out == 0 then out[1] = "-" end
+    return out, level
+end
+
+-- Di mot vong cac boss dang song, hop level. Danh khong duoc thi 10 phut sau moi quay lai con do.
+Boss.skip = {}
+function Boss.step()
+    if not on("bosses") then return false end
+    local names, level = Boss.names()
+    for _, n in ipairs(names) do
+        if (level[n] or 0) <= U.level() and (Boss.skip[n] or 0) < os.clock() and Boss.worth(n) then
+            S.step, Boss.skip[n] = "san boss " .. n, os.clock() + 600
+            Kai.boss(n)
+            return true
+        end
+    end
+    return false
+end
+
+-- Viec phu ma loi thi chi viec do nghi 10 phut, khong duoc keo ca vong farm dung theo (CLAUDE.md A16).
+Kai.broken = {}
+function Kai.try(name, fn, a)
+    if (Kai.broken[name] or 0) > os.clock() then return false end
+    local ok, res = pcall(fn, a)
+    if ok then return res end
+    Kai.broken[name] = os.clock() + 600
+    log("viec " .. name .. " bi loi, nghi 10 phut: " .. tostring(res))
+    return false
+end
+
+-- Cac viec chen giua hai quest.
+function Kai.extra(a)
+    if a then return false end
+    return Kai.try("Cake Prince", Cake.step) or Kai.try("nhat trai", Fruit.step) or Kai.try("doi xuong", Shop.bones)
+        or Kai.try("san boss", Boss.step) or Kai.try("nhat ruong", Chest.step)
+end
+
 ------------------------------ DOI SEA ------------------------------
 local TRAVEL = {
     { cmd = "TravelMain" },
@@ -2770,6 +3159,7 @@ function Kai.tick()
     end
     local a = Quest.active()
     if not a then Farm.finish() end
+    if Kai.try("raid", Raid.step, a) then return end
     local hunt = ON.boss and Cfg.bossName and Boss.worth(Cfg.bossName)
     if Shop.want or hunt then
         if Farm.cycle then Farm.cycle.dirty = true end
@@ -2783,7 +3173,8 @@ function Kai.tick()
     end
     -- Mo sea chi lam giua hai quest: xong quest roi di luon, khoi mat cong bay ve lam tiep.
     if on("unlock") and not (a and on("farm") and a.internal ~= "BartiloQuest") and Kai.progress() then return end
-    if on("elite") and Elite.step(a) then return end
+    if on("elite") and Kai.try("Elite", Elite.step, a) then return end
+    if Kai.extra(a) then return end
     if on("farm") then
         Farm.step(a)
     else
@@ -2884,7 +3275,8 @@ end)
 
 HUB.ON, HUB.Cfg, HUB.S, HUB.version = ON, Cfg, S, VERSION
 HUB.api = { U = U, R = R, Quest = Quest, Nav = Nav, Herd = Herd, Fight = Fight, Farm = Farm, Boss = Boss,
-    Npc = Npc, Map = Map, Fruit = Fruit, Shop = Shop, Kai = Kai, Reload = Reload, Elite = Elite }
+    Npc = Npc, Map = Map, Fruit = Fruit, Shop = Shop, Kai = Kai, Reload = Reload, Elite = Elite,
+    Raid = Raid, Cake = Cake, Chest = Chest }
 
 local function shutdown()
     HUB.generation = HUB.generation + 1
@@ -3036,6 +3428,7 @@ end
 Library:OnUnload(function()
     shutdown()
     U.regain()
+    if HUB.clearEsp then HUB.clearEsp() end
     pcall(function()
         local old = resolveGuiParent():FindFirstChild("ZoneHubLiteLogoToggle")
         if old then old:Destroy() end
@@ -3290,7 +3683,7 @@ local tabs = {}
 for _, t in ipairs({
     { "home", "Home", "house", "Bật tắt nhanh và theo dõi" },
     { "farm", "Farm", "sword", "Việc hub tự làm, gom quái, vũ khí" },
-    { "boss", "Boss", "skull", "Elite và boss" },
+    { "boss", "Boss", "skull", "Boss và raid" },
     { "sea", "Sea", "ship", "Mở sea và đổi sea" },
     { "tp", "Teleport", "map-pin", "Bay tới đảo hoặc NPC" },
     { "misc", "Misc", "wrench", "Võ, Haki, code, tiện ích" },
@@ -3308,8 +3701,9 @@ section("Tong quan", function()
     g:AddDivider("Chế độ")
     toggle(g, "BFKaitun", "BẬT FARM", "kaitun",
         "Chỉ cần nút này. Hub nhận nhiệm vụ theo level, gom quái rồi đánh, cộng điểm, bật Haki, mua võ, nhập code tăng EXP và săn Elite ở Sea 3.")
-    dropdown(g, "BFPlace", "Farm ở đâu", "farmPlace", { { "Tự chọn (EXP nhanh nhất)", "auto" }, { "Lâu đài ma (lấy xương)", "bones" } },
-        "Lâu đài ma cần Sea 3 và level 1975. Chưa đủ thì hub vẫn farm chỗ tốt nhất.")
+    dropdown(g, "BFPlace", "Farm ở đâu", "farmPlace", { { "Tự chọn (EXP nhanh nhất)", "auto" }, { "Lâu đài ma (lấy xương)", "bones" },
+        { "Đảo bánh (gọi Cake Prince)", "cake" }, { "Nhặt rương (kiếm Beli)", "chest" } },
+        "Lâu đài ma cần Sea 3 và level 1975, Đảo bánh cần Sea 3 và level 2200. Chưa đủ thì hub vẫn farm chỗ tốt nhất.")
     label(g, "herd")
 
     local n = tabs.home:AddRightGroupbox("Nhân vật", "user")
@@ -3337,6 +3731,9 @@ section("Farm", function()
         { "farm", "Farm nhiệm vụ theo level" }, { "elite", "Săn Elite ở Sea 3" }, { "codes", "Nhập code 2x EXP" },
         { "stats", "Cộng điểm" }, { "buyBuso", "Mua Buso (25.000)" }, { "buyStyle", "Mua võ mạnh hơn (150.000 rồi 750.000)" },
         { "buso", "Bật Buso" }, { "team", "Chọn phe khi vào server" }, { "antiAfk", "Chống AFK" },
+        { "fruit", "Nhặt trái rơi rồi cất vào kho" }, { "ken", "Bật Instinct để né đòn", "Cần học Instinct trước, mua ở tab Misc." },
+        { "bonesTrade", "Đổi xương lấy món ngẫu nhiên", "Chỉ chạy khi chọn farm ở Lâu đài ma." },
+        { "bosses", "Săn mọi boss đang sống", "Chỉ đánh boss hợp level, xen giữa hai nhiệm vụ." },
         { "unlock", "Làm nhiệm vụ mở sea", "Chỉ chạy khi chọn sea đích là 2 hoặc 3 ở tab Sea." },
     }) do
         toggle(g, "BFKai_" .. r[1], r[2], r[1], r[3], Cfg.kaitun)
@@ -3384,38 +3781,14 @@ section("Farm", function()
     slider(c, "BFInterval2", "Nhịp đánh", "attackInterval", 0, 1, 2, " giây", "0 là đúng nhịp của game. Nhanh hơn thì dễ bị soi.")
     slider(c, "BFTargets2", "Mục tiêu mỗi đòn", "maxTargets", 0, 10, 0, "", "0 là tự chọn.")
     toggle(c, "BFAttack", "Tự đánh con gần nhất", "attack", "Dùng khi bạn tự điều khiển: chỉ đánh, không di chuyển.")
+    toggle(c, "BFSkills", "Dùng chiêu Z X C V khi đánh", "skills", "Hub bấm phím thay bạn. Chiêu bay theo con trỏ chuột nên có thể trượt.")
     label(c, "swing")
 end)
 
 ------------------------------ BOSS ---------------------------------
--- Boss cua sea nay: quest co dung 1 muc tieu, cong cac boss khong co quest thuong.
-local function bossNames()
-    local out, seen = {}, {}
-    local function add(n)
-        if n and not seen[n] then
-            seen[n] = true
-            table.insert(out, n)
-        end
-    end
-    for _, e in ipairs(Quest.npcs()) do
-        for _, q in ipairs(type(Quests) == "table" and Quests[e.InternalQuestName] or {}) do
-            local mob, count = next(q.Task or {})
-            if count == 1 then add(mob) end
-        end
-    end
-    if R.sea() == 1 then add("Ice Admiral") end
-    if R.sea() == 2 then add("Don Swan") end
-    if R.sea() == 3 then
-        for _, n in ipairs(Elite.names) do add(n) end
-    end
-    table.sort(out)
-    if #out == 0 then out[1] = "-" end
-    return out
-end
-
 section("Boss", function()
     local g = tabs.boss:AddLeftGroupbox("Săn boss", "skull")
-    local names = bossNames()
+    local names = Boss.names()
     U.regain()
     g:AddDropdown("BFBoss", {
         Text = "Boss", Values = names, Default = names[1],
@@ -3425,12 +3798,23 @@ section("Boss", function()
     toggle(g, "BFBossHunt", "Đánh boss này khi nó sống", "boss", "Ưu tiên hơn farm. Boss chết thì quay lại farm.")
     toggle(g, "BFSkipBoss", "Bỏ qua nhiệm vụ boss khi farm", "skipBossQuest", "Tắt thì hub nhận cả nhiệm vụ boss khi thấy boss còn sống.", Cfg)
     button(g, "Làm mới danh sách", function()
-        local list = bossNames()
+        local list = Boss.names()
         U.regain()
         Library.Options.BFBoss:SetValues(list)
     end)
     local e = tabs.boss:AddRightGroupbox("Boss đang sống", "radar")
     label(e, "alive")
+end)
+
+section("Raid", function()
+    local g, chips = tabs.boss:AddRightGroupbox("Raid (thử nghiệm)", "flame"), {}
+    for _, n in ipairs({ "Flame", "Ice", "Quake", "Light", "Dark", "Spider", "Magma", "Buddha", "Sand", "Phoenix", "Dough" }) do
+        table.insert(chips, { n, n })
+    end
+    toggle(g, "BFRaid", "Tự đi raid", "raid", "Cần level 1100, Sea 2 hoặc 3. Tốn 100.000 Beli mỗi lần, Phoenix và Dough tốn 1.000 Fragment.", Cfg.kaitun)
+    dropdown(g, "BFRaidChip", "Loại chip", "raidChip", chips)
+    toggle(g, "BFRaidAwaken", "Xong raid thì thức tỉnh chiêu", "raidAwaken", "Tốn Fragment, cho trái bạn đang dùng.", Cfg)
+    label(g, "raid")
 end)
 
 ------------------------------ SEA ----------------------------------
@@ -3587,6 +3971,73 @@ section("Tien ich", function()
     button(g, "Tắt hub", function() HUB.unload() end)
 end)
 
+------------------------------ ESP ----------------------------------
+-- Chi ve tren may minh: ten va khoang cach cua trai roi, ruong, boss.
+local Esp = { box = nil, tags = {} }
+
+function Esp.clear()
+    U.regain()
+    for _, e in pairs(Esp.tags) do pcall(function() e.gui:Destroy() end) end
+    Esp.tags = {}
+end
+
+function Esp.draw(inst, part, text, color)
+    local e = Esp.tags[inst]
+    if not e then
+        local gui, t = Instance.new("BillboardGui"), Instance.new("TextLabel")
+        gui.Name, gui.AlwaysOnTop, gui.Size = "ZoneHubEsp", true, UDim2.fromOffset(180, 34)
+        gui.Adornee, gui.Parent = part, resolveGuiParent()
+        t.BackgroundTransparency, t.Size, t.Font, t.TextSize = 1, UDim2.fromScale(1, 1), Enum.Font.RobotoMono, 13
+        t.TextStrokeTransparency, t.TextColor3, t.Parent = 0.4, Color3.fromHex(COLOR[color]:sub(2)), gui
+        e = { gui = gui, t = t }
+        Esp.tags[inst] = e
+    end
+    e.t.Text, e.live = text, true
+end
+
+HUB.clearEsp = Esp.clear
+
+every(1, function()
+    local me, list = U.pos(), {}
+    if not (ON.espFruit or ON.espChest or ON.espBoss) or not me then
+        if next(Esp.tags) then Esp.clear() end
+        return
+    end
+    if ON.espFruit then
+        for _, e in ipairs(Fruit.drops()) do table.insert(list, { e.t, e.t.Handle, e.t.Name, e.p, "info" }) end
+    end
+    if ON.espChest then
+        for i, e in ipairs(Chest.list()) do
+            local part = e.c:IsA("BasePart") and e.c or e.c:FindFirstChildWhichIsA("BasePart", true)
+            if i <= 40 and part then table.insert(list, { e.c, part, "Rương", e.p, "money" }) end
+        end
+    end
+    if ON.espBoss then
+        for _, n in ipairs((Boss.names())) do
+            local m = Boss.find(n)
+            if m then table.insert(list, { m, m:FindFirstChild("HumanoidRootPart"), n, U.posOf(m), "bad" }) end
+        end
+    end
+    U.regain()
+    for _, e in pairs(Esp.tags) do e.live = false end
+    for _, x in ipairs(list) do
+        if x[2] then Esp.draw(x[1], x[2], string.format("%s\n%.0f studs", x[3], (x[4] - me).Magnitude), x[5]) end
+    end
+    for k, e in pairs(Esp.tags) do
+        if not e.live then
+            e.gui:Destroy()
+            Esp.tags[k] = nil
+        end
+    end
+end)
+
+section("ESP", function()
+    local g = tabs.misc:AddRightGroupbox("Hiện vị trí", "eye")
+    toggle(g, "BFEspFruit", "Trái ác quỷ rơi", "espFruit")
+    toggle(g, "BFEspChest", "Rương", "espChest")
+    toggle(g, "BFEspBoss", "Boss", "espBoss")
+end)
+
 section("nut tron", function() ensureLogoToggle(Window) end)
 
 ------------------------------ CAP NHAT NHAN ------------------------
@@ -3612,6 +4063,7 @@ every(0.5, function()
     text.herd = paint("dim", "Chùm: " .. (Cfg.gather and S.herd or "tắt"))
     text.pack = "Đánh xen kẽ " .. Cfg.packHit .. " / 1 con: " .. ((not (Cfg.gather and Cfg.gatherHitAll) and "tắt") or (Fight.packOk == nil and "đang thử")
         or (Fight.packOk and paint("good", "được") or paint("bad", "không, server chỉ tính một con")))
+    text.raid = paint("dim", "Raid: " .. Raid.info)
     text.swing = paint("dim", "Nhịp đánh: " .. S.swingInfo)
     text.log = #S.events > 0 and table.concat(S.events, "\n") or paint("dim", "Chưa có gì")
     U.regain()
@@ -3620,7 +4072,7 @@ end)
 
 every(5, function()
     local up = {}
-    for _, n in ipairs(bossNames()) do
+    for _, n in ipairs((Boss.names())) do
         local m, spot = Boss.find(n)
         if m or spot then table.insert(up, n) end
     end
